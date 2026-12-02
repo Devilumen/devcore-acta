@@ -4,6 +4,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Devilumen/devcore-acta/actions/workflows/tests.yml"><img src="https://github.com/Devilumen/devcore-acta/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <img src="https://img.shields.io/badge/version-0.1.6-C9A56A" alt="version 0.1.6">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
