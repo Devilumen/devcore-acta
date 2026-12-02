@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.jpg" width="420"
+  <img src="docs/banner.jpg" width="100%"
        alt="ACTA — AI Agent Audit Framework. Audit actions. Not answers. Acta, non verba.">
 </p>
 
