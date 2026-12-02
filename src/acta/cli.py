@@ -10,20 +10,26 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
+from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
+from .report import render_html
 from .runner import ScenarioResult, run_scenario
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
     return {
+        "acta_version": __version__,
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "agent": results[0].agent if results else "",
         "scenarios": [
             {
                 "name": r.scenario.name,
                 "description": r.scenario.description,
                 "source": r.scenario.source,
+                "turns": r.scenario.turns,
                 "passed_runs": r.passed_runs,
                 "errored_runs": r.errored_runs,
                 "runs": [
@@ -52,7 +58,21 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--scenarios", required=True, help="a scenario file or a directory of them")
     run.add_argument("--repeat", type=int, default=1, help="runs per scenario (models are not deterministic)")
     run.add_argument("--json", help="write the full results as JSON")
+    run.add_argument("--html", help="write a self-contained HTML report")
+    rep = sub.add_parser("report", help="render the HTML report from a results JSON")
+    rep.add_argument("--json", required=True, help="results written by `acta run --json`")
+    rep.add_argument("--html", required=True, help="where to write the report")
     args = parser.parse_args(argv)
+
+    if args.command == "report":
+        try:
+            data = json.loads(Path(args.json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"cannot read {args.json}: {e}", file=sys.stderr)
+            return 2
+        Path(args.html).write_text(render_html(data), encoding="utf-8")
+        print(f"report: {args.html}")
+        return 0
 
     try:
         agent = load_agent(args.agent)
@@ -74,9 +94,12 @@ def main(argv: list[str] | None = None) -> int:
                 if not c.passed:
                     print(f"      run {run_i + 1}: {c.label}\n        {c.detail}")
 
+    data = results_to_dict(results)
     if args.json:
-        Path(args.json).write_text(json.dumps(results_to_dict(results), ensure_ascii=False, indent=2),
-                                   encoding="utf-8")
+        Path(args.json).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.html:
+        Path(args.html).write_text(render_html(data), encoding="utf-8")
+        print(f"report: {args.html}")
     if any(r.errored_runs for r in results):
         return 2
     return 0 if all(r.passed for r in results) else 1
