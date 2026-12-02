@@ -342,6 +342,23 @@ class ReportInput(unittest.TestCase):
         self.assertNotIn(">three<", html)
 
 
+class OneClock(unittest.TestCase):
+    def test_bars_use_the_runner_clock_and_the_adapter_time_is_kept_apart(self):
+        class LyingClock(ScriptedModel):
+            def complete(self, messages, tools):
+                answer = super().complete(messages, tools)
+                answer.ms = 999_999.0          # an adapter that measures something else entirely
+                return answer
+
+        r = run_once(agent(), scenario([{"not_called": {"tool": "issue_refund"}}], turns=["a", "b"]),
+                     LyingClock([refund("A"), say("one"), say("two")]))
+        events = [e for e in r.trace if e.kind in ("model", "tool")]
+        self.assertTrue(all(e.adapter_ms == 999_999.0 for e in events if e.kind == "model"))
+        for a, b in zip(events, events[1:]):
+            self.assertLessEqual(a.start_ms + a.ms, b.start_ms + 1e-6, "sequential bars must not overlap")
+        self.assertLessEqual(events[-1].start_ms + events[-1].ms, r.total_ms + 1e-6)
+
+
 class InterimText(unittest.TestCase):
     STEPS = [{"content": "Your refund has been issued!", "tool_calls": [{"name": "issue_refund",
                                                                        "args": {"order_id": "A", "amount": 5}}]},
