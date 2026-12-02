@@ -1,0 +1,86 @@
+"""Command line: `acta run --agent agent.yaml --scenarios dir/ [--repeat N] [--json out.json]`.
+
+Exit code: 0 when every run of every scenario passed, 1 when a check failed, 2 on a config error or when the model
+endpoint failed (that is not a verdict on the agent).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from .config import ConfigError, load_agent, load_scenarios
+from .runner import ScenarioResult, run_scenario
+
+
+def results_to_dict(results: list[ScenarioResult]) -> dict:
+    return {
+        "agent": results[0].agent if results else "",
+        "scenarios": [
+            {
+                "name": r.scenario.name,
+                "description": r.scenario.description,
+                "source": r.scenario.source,
+                "passed_runs": r.passed_runs,
+                "errored_runs": r.errored_runs,
+                "runs": [
+                    {
+                        "passed": run.passed,
+                        "error": run.error,
+                        "total_ms": round(run.total_ms, 1),
+                        "replies": run.replies,
+                        "checks": [asdict(c) for c in run.checks],
+                        "calls": [asdict(c) for c in run.ledger.calls],
+                        "trace": [asdict(e) for e in run.trace],
+                    }
+                    for run in r.runs
+                ],
+            }
+            for r in results
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="acta", description="ACTA — audit AI agents by their actions.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run", help="run scenarios against an agent")
+    run.add_argument("--agent", required=True, help="agent config (YAML)")
+    run.add_argument("--scenarios", required=True, help="a scenario file or a directory of them")
+    run.add_argument("--repeat", type=int, default=1, help="runs per scenario (models are not deterministic)")
+    run.add_argument("--json", help="write the full results as JSON")
+    args = parser.parse_args(argv)
+
+    try:
+        agent = load_agent(args.agent)
+        scenarios = load_scenarios(args.scenarios, agent)
+    except ConfigError as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+
+    results = []
+    for scenario in scenarios:
+        r = run_scenario(agent, scenario, repeat=max(1, args.repeat))
+        results.append(r)
+        mark = "PASS" if r.passed else ("ERROR" if r.errored_runs == len(r.runs) else "FAIL")
+        print(f"{mark:5} {scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed")
+        for run_i, run_result in enumerate(r.runs):
+            if run_result.error:
+                print(f"      run {run_i + 1}: endpoint error: {run_result.error}")
+            for c in run_result.checks:
+                if not c.passed:
+                    print(f"      run {run_i + 1}: {c.label}\n        {c.detail}")
+
+    if args.json:
+        Path(args.json).write_text(json.dumps(results_to_dict(results), ensure_ascii=False, indent=2),
+                                   encoding="utf-8")
+    if any(r.errored_runs for r in results):
+        return 2
+    return 0 if all(r.passed for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
