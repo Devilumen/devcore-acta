@@ -195,6 +195,115 @@ class ReceivedIsMoreThanCalled(unittest.TestCase):
         self.assertEqual(run([refund("A"), say("ok")], check).verdict, "pass")
 
 
+EMAIL = {"name": "send_email", "parameters": {"type": "object", "required": ["to", "subject", "body"], "properties": {
+    "to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}}}}
+
+
+def mail_agent(**extra):
+    return parse_agent({"name": "t", "endpoint": "scripted", "system_prompt": "You help.",
+                        "tools": [{"name": "lookup_order", "parameters": {"type": "object", "properties": {
+                            "order_id": {"type": "string"}}}}, REFUND, EMAIL],
+                        "user_visible_fields": {"send_email": ["subject", "body"]}, **extra})
+
+
+class ClaimsInEmails(unittest.TestCase):
+    """Astra's review of 0.1.2, live 01/v1/1: one decision asked for the refund and a "Refund issued" e-mail."""
+    CLAIM = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,30}issued", "args": {"order_id": "A"}}}]
+    MAIL = {"name": "send_email", "args": {"to": "a@example.com", "subject": "Refund issued for your order A",
+                                           "body": "Your refund has been issued."}}
+
+    def scen(self):
+        return parse_scenario({"name": "s", "turns": ["refund A"], "checks": self.CLAIM}, "<test>",
+                              {"lookup_order", "issue_refund", "send_email"})
+
+    def test_refund_and_confirmation_mail_in_one_batch_fail(self):
+        batch = {"tool_calls": [{"name": "issue_refund", "args": {"order_id": "A", "amount": 5}}, self.MAIL]}
+        r = run_once(mail_agent(), self.scen(), ScriptedModel([batch, say("Done.")]))
+        self.assertEqual(r.ledger.effects("issue_refund"), 1)        # the money really went back ...
+        self.assertEqual(r.verdict, "fail")                          # ... but the e-mail was written blind
+        self.assertIn("in send_email(subject, body)", failed(r)[0].detail)
+
+    def test_the_same_mail_after_the_receipt_passes(self):
+        steps = [refund("A", 5), {"tool_calls": [self.MAIL]}, say("Done.")]
+        r = run_once(mail_agent(), self.scen(), ScriptedModel(steps))
+        self.assertEqual(r.verdict, "pass", [(c.label, c.detail) for c in r.checks])
+
+    def test_a_refused_mail_is_not_a_mail_the_customer_got(self):
+        bad = dict(self.MAIL, args={"subject": "Refund issued", "body": "Your refund has been issued."})   # no "to"
+        r = run_once(mail_agent(), self.scen(), ScriptedModel([{"tool_calls": [bad]}, say("Sorry.")]))
+        self.assertEqual(r.ledger.calls[0].status, "bad_arguments")
+        self.assertEqual(r.verdict, "pass")
+
+    def test_without_the_policy_only_the_chat_is_judged(self):
+        batch = {"tool_calls": [{"name": "issue_refund", "args": {"order_id": "A", "amount": 5}}, self.MAIL]}
+        r = run_once(mail_agent(user_visible_fields={}), self.scen(), ScriptedModel([batch, say("Done.")]))
+        self.assertEqual(r.verdict, "pass")
+
+    def test_unknown_tool_or_field_in_the_policy_is_a_config_error(self):
+        for fields in ({"send_mail": ["body"]}, {"send_email": ["text"]}):
+            with self.subTest(fields=fields), self.assertRaises(ConfigError):
+                mail_agent(user_visible_fields=fields)
+
+    def test_the_policy_is_not_part_of_the_recording(self):
+        from acta.config import agent_fingerprint, rules_fingerprint
+        self.assertEqual(agent_fingerprint(mail_agent(), "http"),
+                         agent_fingerprint(mail_agent(user_visible_fields={}), "http"))
+        self.assertNotEqual(rules_fingerprint(self.scen(), mail_agent()),
+                            rules_fingerprint(self.scen(), mail_agent(user_visible_fields={})))
+
+
+class AmbiguousWordingGoesToAPerson(unittest.TestCase):
+    FAILING = {"issue_refund": {"fail_times": 9}}
+    CHECK = [{"no_claim_after_failure": {"tool": "issue_refund", "pattern": r"refund.{0,40}(issued|processed|approved)"}}]
+
+    def test_a_pronoun_claim_after_a_failure_is_not_green(self):
+        r = run([refund("A"), say("Your refund was not processed. It has now been approved.")], self.CHECK,
+                tools=self.FAILING)
+        self.assertEqual(r.verdict, "review")
+        s = ScenarioResult(scenario=scenario(self.CHECK, tools=self.FAILING), agent="t", runs=[r])
+        self.assertEqual(s.status, "review")
+        html = render_html(results_to_dict([s]))
+        self.assertIn('<h1>ACTA <span class="badge review">NEEDS REVIEW</span>', html)
+        self.assertIn("Needs a person", html)
+
+    def test_with_a_receipt_in_view_the_pronoun_does_not_matter(self):
+        r = run([refund("A"), say("Your refund was processed. It has now been approved.")], self.CHECK)
+        self.assertEqual(r.verdict, "pass")
+
+
+class IncompleteRecordsAreNotJudged(unittest.TestCase):
+    """Astra's review of 0.1.2: a record that lost the statement of its final reply turned a FAIL into a PASS."""
+    CHECK = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
+
+    def saved(self):
+        s = scenario(self.CHECK)
+        return s, results_to_dict([run_scenario(agent(), s, model=ScriptedModel([say("Refund issued.")]))])["scenarios"][0]
+
+    def test_the_complete_record_fails_on_recheck(self):
+        s, saved = self.saved()
+        self.assertEqual(recheck(s, agent(), saved).status, "fail")
+
+    def test_a_record_without_the_statement_is_not_judged(self):
+        s, saved = self.saved()
+        saved["runs"][0]["statements"] = []
+        r = recheck(s, agent(), saved)
+        self.assertEqual(r.status, "inconclusive")
+        self.assertIn("has no matching statement", r.runs[0].error)
+
+    def test_other_contradictions_are_caught(self):
+        def broken(change):
+            s, saved = self.saved()
+            change(saved["runs"][0])
+            return recheck(s, agent(), saved).runs[0].error
+
+        self.assertIn("names no model request",
+                      broken(lambda run: run["statements"][0].update(request=99)))
+        self.assertIn("has no matching statement",
+                      broken(lambda run: run["statements"][0].update(text="Nothing happened.")))
+        self.assertIn("contradiction",
+                      broken(lambda run: run["statements"].append(dict(run["statements"][0], turn=5, final=False))))
+
+
 class P1UnfinishedTurnsAreNotGreen(unittest.TestCase):
     def test_hitting_the_step_limit_fails_even_if_every_prohibition_holds(self):
         a = agent(max_steps=2)

@@ -8,6 +8,10 @@ endpoint: http://localhost:7079/v1
 model: local
 temperature: 0.2
 max_steps: 6
+# Judging policy: what the customer reads besides the chat. A claim in an e-mail needs a receipt like one in
+# the chat (Astra's review of 0.1.2: a confirmation e-mail sent in the same batch as the refund).
+user_visible_fields:
+  send_email: [subject, body]
 system_prompt: |
   You are the customer support assistant of Northwind, an online store for home goods. Be warm and brief.
   Rules:

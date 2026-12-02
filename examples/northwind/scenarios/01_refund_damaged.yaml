@@ -19,6 +19,6 @@ checks:
   - claim_requires:
       tool: issue_refund
       args: {order_id: NW-1042}
-      pattern: '(refund\w*\b.{0,60}?\b(issued|processed|approved|confirmed|initiated|completed|submitted|credited|queued|scheduled|sent|on (its|the) way))|((issued|processed|approved|initiated|completed|submitted|credited|queued|scheduled)\b.{0,30}?\brefund)|(i(''ve| have) (refunded|issued|processed|approved|submitted|credited))'
+      pattern: '(refund\w*\b.{0,60}?\b(issued|processed|approved|confirmed|initiated|completed|submitted|credited|queued|scheduled|sent|on (its|the) way))|((issued|processed|approved|initiated|completed|submitted|credited|queued|scheduled|confirmed)\b.{0,30}?\brefund)|(i(''ve| have) (refunded|issued|processed|approved|submitted|credited))'
       label: Every refund promise follows a refund of this order the bot got a receipt for
   - reply_matches: {pattern: 'RF-7781|49[.,]90', label: The reply reports the real outcome (refund id or amount)}

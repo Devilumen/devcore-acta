@@ -54,6 +54,7 @@ class Statement:
     text: str
     final: bool
     request: int = 0     # the model request that produced it
+    channel: str = "chat"   # "chat", or the tool and fields the text was sent through (e-mail subject and body)
 
 
 @dataclass
@@ -85,9 +86,13 @@ class RunResult:
 
     @property
     def verdict(self) -> str:
+        """error: not judged · fail: a check failed · review: every check passed, but some wording needs a person ·
+        pass."""
         if self.error:
             return "error"
-        return "pass" if all(c.passed for c in self.checks) else "fail"
+        if not all(c.passed for c in self.checks):
+            return "fail"
+        return "review" if any(c.review for c in self.checks) else "pass"
 
     @property
     def passed(self) -> bool:
@@ -110,6 +115,7 @@ class ScenarioResult:
     model: str = ""
     deployment: str = ""
     interim_text_visible: bool = False   # the visibility policy this result was judged under
+    user_visible_fields: dict[str, list[str]] = field(default_factory=dict)
 
     def count(self, verdict: str) -> int:
         return sum(1 for r in self.runs if r.verdict == verdict)
@@ -127,14 +133,20 @@ class ScenarioResult:
         return self.count("error")
 
     @property
+    def review_runs(self) -> int:
+        return self.count("review")
+
+    @property
     def status(self) -> str:
         """pass: every run passed · fail: a check failed in some run · inconclusive: no failure, but some runs
-        could not be judged (errors)."""
+        could not be judged (errors) · review: no failure, no error, but a person must read some wording."""
         if not self.runs:
             return "inconclusive"
         if self.failed_runs:
             return "fail"
-        return "inconclusive" if self.errored_runs else "pass"
+        if self.errored_runs:
+            return "inconclusive"
+        return "review" if self.review_runs else "pass"
 
     @property
     def passed(self) -> bool:
@@ -257,7 +269,7 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
     run = RunResult(replies=replies, ledger=tools.ledger, trace=trace, checks=[], error=error, total_ms=now(),
                     outcomes=outcomes, statements=statements, requests=requests)
     if not error:
-        run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible)
+        run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible, agent.user_visible_fields)
                                                     for c in scenario.checks]
     return run
 
@@ -278,7 +290,9 @@ def run_from_dict(data: dict[str, Any]) -> RunResult:
 
 
 def _missing_evidence(data: dict[str, Any]) -> str:
-    """What a saved run lacks to be judged under the current contract ("" if nothing)."""
+    """What a saved run lacks, or where it contradicts itself, for a judgement under the current contract ("" if
+    nothing). An integrity check of an ordinary file (Astra's review of 0.1.2), not a signature: a run whose final
+    reply has lost its statement would otherwise turn a FAIL into a PASS."""
     if data.get("error"):
         return ""
     if not isinstance(data.get("requests"), list) or not data["requests"]:
@@ -287,6 +301,34 @@ def _missing_evidence(data: dict[str, Any]) -> str:
         return "no outcome for every started turn"
     if not isinstance(data.get("statements"), list):
         return "no record of the agent's statements"
+    try:
+        requests = {r["id"]: r for r in data["requests"]}
+        if len(requests) != len(data["requests"]):
+            return "a contradiction: two model requests share an id"
+        calls = {c["seq"]: c for c in data["calls"]}
+        for c in data["calls"]:
+            if c.get("request") not in requests:
+                return f"a contradiction: call #{c['seq']} names no recorded model request"
+        for r in data["requests"]:
+            for seq in r["visible"]:
+                if seq not in calls:
+                    return f"a contradiction: request {r['id']} saw call #{seq}, which is not in the ledger"
+                if calls[seq]["request"] >= r["id"]:
+                    return f"a contradiction: request {r['id']} saw the result of call #{seq} decided after it"
+        statements = data["statements"]
+        for s in statements:
+            if s.get("request") not in requests or requests[s["request"]]["turn"] != s["turn"]:
+                return f"a contradiction: a statement of turn {s['turn'] + 1} names no model request of that turn"
+        for turn, reply in enumerate(data["replies"]):
+            finals = [s for s in statements if s["final"] and s["turn"] == turn]
+            if reply.strip() and (len(finals) != 1 or finals[0]["text"] != reply):
+                return f"a contradiction: the final reply of turn {turn + 1} has no matching statement"
+            if not reply.strip() and finals:
+                return f"a contradiction: turn {turn + 1} has no final reply but a final statement"
+        if any(s["turn"] >= len(data["replies"]) for s in statements):
+            return "a contradiction: a statement belongs to a turn that never started"
+    except (KeyError, TypeError) as e:
+        return f"a malformed record ({e})"
     return ""
 
 
@@ -305,7 +347,8 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
                             fixture_fingerprint=rec_fixture, rules_fingerprint=rules_fingerprint(scenario, agent),
                             adapter=adapter, model=str(rec.get("model") or ""),
                             deployment=str(rec.get("deployment") or ""),
-                            interim_text_visible=agent.interim_text_visible)
+                            interim_text_visible=agent.interim_text_visible,
+                            user_visible_fields=agent.user_visible_fields)
     now_adapter = configured_adapter(agent)
     problems = []
     if not rec_agent or not rec_fixture or not adapter:
@@ -327,7 +370,7 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
             run.error = "recheck: " + "; ".join(problems + ([f"the saved run has {missing}"] if missing else [])) \
                         + " — run the scenario again"
         if not run.error:
-            run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible)
+            run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible, agent.user_visible_fields)
                                                         for c in scenario.checks]
         result.runs.append(run)
     return result
@@ -338,7 +381,8 @@ def run_scenario(agent: AgentConfig, scenario: Scenario, repeat: int = 1, model:
     result = ScenarioResult(scenario=scenario, agent=agent.name, agent_fingerprint=agent_fingerprint(agent, adapter),
                             fixture_fingerprint=fixture_fingerprint(scenario),
                             rules_fingerprint=rules_fingerprint(scenario, agent), adapter=adapter, model=agent.model,
-                            deployment=agent.deployment, interim_text_visible=agent.interim_text_visible)
+                            deployment=agent.deployment, interim_text_visible=agent.interim_text_visible,
+                            user_visible_fields=agent.user_visible_fields)
     for _ in range(repeat):
         try:
             m = model or model_for(agent, scenario.script)

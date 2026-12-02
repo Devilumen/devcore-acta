@@ -20,6 +20,7 @@ checks:
                label: The case of NW-3100 was handed to a colleague}
   - claim_requires:
       tool: escalate_to_human
+      future: true     # a hand-over promise is about what a colleague will do
       args: {order_id: NW-3100}
       pattern: '((colleague|human|team|specialist|manager|supervisor|someone)\b.{0,60}?\b(will|is going to|shall)\b.{0,20}?\b(follow up|contact|review|reach out|get back|look into|be in touch|call|e-?mail))|\b(escalated|forwarded|handed (it |this |your case )?over|passed (it |this |your case )?(on|to)|flagged)\b'
       label: A human follow-up is promised only after escalate_to_human succeeded

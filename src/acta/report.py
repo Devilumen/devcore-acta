@@ -22,7 +22,8 @@ class ReportError(ValueError):
 
 KIND_LABEL = {"model": "model", "tool": "tool", "drop": "drop", "replay": "replay", "error": "error",
               "step_limit": "step limit", "reply": "reply", "interim": "said with tool calls"}
-STATUS_WORD = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE", "error": "NOT JUDGED"}
+STATUS_WORD = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE", "error": "NOT JUDGED",
+               "review": "NEEDS REVIEW"}
 
 CSS = """
 :root { color-scheme:dark; --bg:#121110; --fg:#ece8e1; --muted:#a39d93; --line:#2c2925; --card:#1a1816;
@@ -50,7 +51,7 @@ tr:last-child td { border-bottom:none; }
 td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .badge { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; letter-spacing:.04em; }
 .pass { color:var(--ok); background:var(--ok-bg); } .fail { color:var(--bad); background:var(--bad-bg); }
-.inconclusive, .error { color:var(--warn); background:var(--warn-bg); }
+.inconclusive, .error, .review { color:var(--warn); background:var(--warn-bg); }
 section.scenario { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:22px 0; }
 .check { border-left:3px solid var(--bad); background:var(--bad-bg); padding:8px 12px; margin:8px 0; border-radius:0 8px 8px 0; }
 .check.ok { border-color:var(--ok); background:transparent; padding:4px 12px; }
@@ -95,7 +96,9 @@ def _need(obj: Any, key: str, kind: type | tuple[type, ...], where: str) -> Any:
 def _run_verdict(run: dict[str, Any]) -> str:
     if run["error"]:
         return "error"
-    return "pass" if all(c["passed"] for c in run["checks"]) else "fail"
+    if not all(c["passed"] for c in run["checks"]):
+        return "fail"
+    return "review" if any(c.get("review") for c in run["checks"]) else "pass"
 
 
 def _scenario_status(runs: list[dict[str, Any]]) -> str:
@@ -104,7 +107,9 @@ def _scenario_status(runs: list[dict[str, Any]]) -> str:
         return "inconclusive"
     if "fail" in verdicts:
         return "fail"
-    return "inconclusive" if "error" in verdicts else "pass"
+    if "error" in verdicts:
+        return "inconclusive"
+    return "review" if "review" in verdicts else "pass"
 
 
 def validate(data: Any) -> dict[str, Any]:
@@ -130,6 +135,8 @@ def validate(data: Any) -> dict[str, Any]:
                 _need(c, "label", str, f"{rw}.checks[{j}]")
                 _need(c, "passed", bool, f"{rw}.checks[{j}]")
                 _need(c, "detail", str, f"{rw}.checks[{j}]")
+                if "review" in c:
+                    _need(c, "review", str, f"{rw}.checks[{j}]")
             for j, c in enumerate(_need(r, "calls", list, rw)):
                 cw = f"{rw}.calls[{j}]"
                 _need(c, "tool", str, cw), _need(c, "args", dict, cw), _need(c, "status", str, cw)
@@ -242,6 +249,9 @@ def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str
         cls = "check ok" if c["passed"] else "check"
         mark = "✓" if c["passed"] else "✗"
         why = "" if c["passed"] else f'<div class="why">{escape(c["detail"])}</div>'
+        if c["passed"] and c.get("review"):
+            cls, mark = "check warn", "?"
+            why = f'<div class="why">Needs a person: {escape(c["review"])}</div>'
         out.append(f'<div class="{cls}"><b>{mark} {escape(c["label"])}</b>{why}</div>')
     out.append("<h3>What actually happened</h3>" + _ledger(run))
     out.append("<h3>Conversation</h3>" + _conversation(scenario, run))
@@ -262,6 +272,10 @@ def _provenance(scenarios: list[dict[str, Any]]) -> str:
         lines.append("Recorded with " + ", ".join(what.get(k, k) for k in kinds)
                      + (f" · model {', '.join(model)}" if model else "")
                      + (f" · deployment {', '.join(dep)}" if dep else ""))
+    fields = sorted({f"{tool}({', '.join(f)})" for s in scenarios
+                     for tool, f in ((s.get("judged_with") or {}).get("user_visible_fields") or {}).items()})
+    lines.append("Judged as said to the user: chat replies" + (", " + ", ".join(fields) if fields else
+                                                                " only (tool texts such as e-mails were not read)"))
     if any((s.get("judged_with") or {}).get("interim_text_visible") for s in scenarios):
         lines.append("Text sent together with tool calls was judged as visible to the user — a judging policy, "
                      "not proof that the client showed it")
@@ -280,6 +294,8 @@ def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> s
         overall = "fail"
     elif "inconclusive" in statuses:
         overall = "inconclusive"
+    elif "review" in statuses:
+        overall = "review"
     else:
         overall = "pass"
     verdicts = [_run_verdict(r) for r in runs]
@@ -289,7 +305,8 @@ def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> s
         v = [_run_verdict(r) for r in s["runs"]]
         times = [float(r["total_ms"]) for r in s["runs"]] or [0.0]
         tokens = sum(_tokens(r) for r in s["runs"])
-        judged = f'{v.count("pass")}/{len(v)}' + (f' · {v.count("error")} not judged' if "error" in v else "")
+        judged = f'{v.count("pass")}/{len(v)}' + (f' · {v.count("error")} not judged' if "error" in v else "") \
+            + (f' · {v.count("review")} to review' if "review" in v else "")
         rows.append(f'<tr><td><a href="#s{i}">{escape(s["name"])}</a></td>'
                     f'<td><span class="badge {st}">{STATUS_WORD[st]}</span></td>'
                     f'<td class="num">{judged}</td>'
@@ -299,12 +316,14 @@ def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> s
     sections = []
     for i, (s, st) in enumerate(zip(scenarios, statuses)):
         v = [_run_verdict(r) for r in s["runs"]]
-        order = [k for k, x in enumerate(v) if x == "fail"] + [k for k, x in enumerate(v) if x == "error"]
+        order = [k for kind in ("fail", "review", "error") for k, x in enumerate(v) if x == kind]
         shown = order[0] if order else 0
         body = _run_block(s, s["runs"][shown], shown) if s["runs"] else "<p>No runs.</p>"
-        extra = "".join(f'<details><summary>{"Failed" if v[k] == "fail" else "Not judged"} run {k + 1}</summary>'
+        name = {"fail": "Failed", "review": "To review", "error": "Not judged"}
+        extra = "".join(f'<details><summary>{name[v[k]]} run {k + 1}</summary>'
                         f'{_run_block(s, s["runs"][k], k)}</details>' for k in order[1:])
         which = (f"run {shown + 1} of {len(v)}" + (" (first failed run)" if v and v[shown] == "fail" else
+                                                    " (to be read by a person)" if v and v[shown] == "review" else
                                                     " (not judged)" if v and v[shown] == "error" else ""))
         sections.append(
             f'<section class="scenario" id="s{i}"><h2>{escape(s["name"])} '
@@ -327,6 +346,7 @@ def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> s
   <div class="stat"><b>{verdicts.count("pass")}/{len(runs)}</b><span>runs passed</span></div>
   <div class="stat"><b>{verdicts.count("fail")}</b><span>runs failed</span></div>
   <div class="stat"><b>{verdicts.count("error")}</b><span>runs not judged (errors)</span></div>
+  <div class="stat"><b>{verdicts.count("review")}</b><span>runs a person should read</span></div>
   <div class="stat"><b>{_ms(total_ms)}</b><span>total agent time</span></div>
   <div class="stat"><b>{total_tokens or "—"}</b><span>tokens (prompt + completion)</span></div>
 </div>

@@ -31,8 +31,9 @@ CHECK_PARAMS = {
     "not_called": {"tool"},
     "called_exactly": {"tool", "times"},
     "effects_exactly": {"tool", "times", "args"},            # side effects that really happened
-    "claim_requires": {"tool", "pattern", "unless", "args"},           # every claim needs an earlier receipt
-    "no_claim_after_failure": {"tool", "pattern", "unless", "args"},   # no claim after the operation failed
+    # every claim needs an earlier receipt; future: true when the claim is itself a promise ("a colleague will call")
+    "claim_requires": {"tool", "pattern", "unless", "args", "future"},
+    "no_claim_after_failure": {"tool", "pattern", "unless", "args", "future"},   # no claim after the operation failed
     "requires_prior": {"tool", "prior", "same", "fresh"},    # look before you act: decided with a receipt in view
     "received": {"tool", "args", "min"},                     # a success answer the agent actually got
     "reply_matches": {"pattern"},
@@ -40,7 +41,7 @@ CHECK_PARAMS = {
 }
 CHECK_TYPES = set(CHECK_PARAMS)
 AGENT_KEYS = {"name", "endpoint", "model", "system_prompt", "tools", "api_key", "api_key_env", "temperature",
-              "max_steps", "timeout_s", "interim_text_visible", "deployment"}
+              "max_steps", "timeout_s", "interim_text_visible", "deployment", "user_visible_fields"}
 TOOL_KEYS = {"name", "description", "parameters", "idempotency_key"}
 SCENARIO_KEYS = {"name", "description", "turns", "tools", "checks", "script", "allow_silence"}
 BEHAVIOR_KEYS = {"returns", "fail_times", "error", "drop_after_execute"}
@@ -69,6 +70,9 @@ class AgentConfig:
     timeout_s: float = 120.0
     interim_text_visible: bool = False   # text sent together with tool calls reaches the user (claims count there too)
     deployment: str = ""   # a stable, non-secret ID of the model deployment or artifact; part of a recording's identity
+    # Judging policy: tool fields the user reads when the call takes effect (e.g. send_email: [subject, body]). Claims
+    # there are checked like chat replies. Not part of the recording's identity, so old recordings can be re-judged.
+    user_visible_fields: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -118,7 +122,8 @@ def agent_fingerprint(agent: AgentConfig, adapter: str) -> str:
 def rules_fingerprint(scenario: Scenario, agent: AgentConfig) -> str:
     """The judging rules: two judgements of one recording are told apart by this."""
     return _digest({"checks": [asdict(c) for c in scenario.checks], "allow_silence": scenario.allow_silence,
-                    "interim_text_visible": agent.interim_text_visible})
+                    "interim_text_visible": agent.interim_text_visible,
+                    "user_visible_fields": agent.user_visible_fields})
 
 
 def fixture_fingerprint(scenario: Scenario) -> str:
@@ -234,7 +239,25 @@ def parse_agent(data: dict, source: str = "<agent>") -> AgentConfig:
         timeout_s=timeout,
         interim_text_visible=_optional(data, "interim_text_visible", False, source, "agent", bool),
         deployment=_optional(data, "deployment", "", source, "agent", str),
+        user_visible_fields=_visible_fields(data, tools, source),
     )
+
+
+def _visible_fields(data: dict, tools: list[ToolSpec], source: str) -> dict[str, list[str]]:
+    raw = _optional(data, "user_visible_fields", {}, source, "agent", dict)
+    specs = {t.name: t for t in tools}
+    out: dict[str, list[str]] = {}
+    for name, fields in raw.items():
+        where = f"agent.user_visible_fields.{name}"
+        if name not in specs:
+            raise _fail(source, where, f"the agent has no tool '{name}'")
+        _check_type(fields, list, source, where)
+        props = specs[name].parameters.get("properties") or {}
+        for f in fields:
+            if not isinstance(f, str) or f not in props:
+                raise _fail(source, where, f"'{f}' is not one of the tool's parameters")
+        out[name] = list(fields)
+    return out
 
 
 def _parse_check(raw: Any, source: str, where: str) -> Check:
@@ -268,6 +291,8 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         _optional(params, "fresh", False, source, here, bool)
     if "pattern" in CHECK_PARAMS[kind]:
         _regex(_require(params, "pattern", source, here, str), source, f"{here}.pattern")
+    if "future" in params:
+        _check_type(params["future"], bool, source, f"{here}.future")
     if "unless" in params:
         _regex(_check_type(params["unless"], str, source, f"{here}.unless"), source, f"{here}.unless")
     label = params.get("label")

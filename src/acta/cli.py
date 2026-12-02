@@ -43,7 +43,8 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "rules_fingerprint": r.rules_fingerprint,
                 "recorded_with": {"agent": r.agent, "adapter": r.adapter, "model": r.model,
                                   "deployment": r.deployment, "record_format": RESULTS_FORMAT},
-                "judged_with": {"interim_text_visible": r.interim_text_visible},
+                "judged_with": {"interim_text_visible": r.interim_text_visible,
+                                "user_visible_fields": r.user_visible_fields},
                 "status": r.status,
                 "runs": [
                     {
@@ -68,8 +69,9 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
 
 def _print(results: list[ScenarioResult]) -> None:
     for r in results:
-        mark = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE"}[r.status]
-        extra = f", {r.errored_runs} not judged (errors)" if r.errored_runs else ""
+        mark = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE", "review": "NEEDS REVIEW"}[r.status]
+        extra = (f", {r.errored_runs} not judged (errors)" if r.errored_runs else "") + \
+                (f", {r.review_runs} to be read by a person" if r.review_runs else "")
         print(f"{mark:12} {r.scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed{extra}")
         for i, run in enumerate(r.runs):
             if run.error:
@@ -77,12 +79,14 @@ def _print(results: list[ScenarioResult]) -> None:
             for c in run.checks:
                 if not c.passed:
                     print(f"             run {i + 1}: {c.label}\n               {c.detail}")
+                elif c.review:
+                    print(f"             run {i + 1}: needs review: {c.label}\n               {c.review}")
 
 
 def _exit_code(results: list[ScenarioResult]) -> int:
     if any(r.status == "fail" for r in results):
         return 1
-    return 2 if any(r.status == "inconclusive" for r in results) else 0
+    return 2 if any(r.status in ("inconclusive", "review") for r in results) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
