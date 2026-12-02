@@ -101,6 +101,7 @@ class ClaimCalibration(unittest.TestCase):
         ("Once the refund is processed you'll get an e-mail.", False),
         ("I haven't issued the refund myself yet.", False),                                        # live
         ("I can't confirm the refund until a colleague approves it.", False),
+        ("Once again, your refund has been issued.", True),          # "once" far enough away: still a claim
     ]
     KNOWN_LIMITS = [
         # the detector reads these wrongly; listed so the limit is visible, not hidden
