@@ -13,8 +13,6 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
 </p>
 
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
-
 ---
 
 **Your AI agent tells a customer: "Your refund has been issued."**
