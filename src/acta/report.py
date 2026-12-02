@@ -1,7 +1,7 @@
 """One self-contained HTML report: no scripts, no fonts, no network — it opens offline and can be attached to an audit.
 
 Built from the same JSON the run writes (`cli.results_to_dict`), so a report can be re-rendered later without the model.
-A JSON from elsewhere is untrusted input (Astra's review 02.12.2026): its shape is validated and every verdict and
+A JSON from elsewhere is untrusted input (independent review of 02.12.2026): its shape is validated and every verdict and
 count is recomputed from the runs themselves, never taken from the file's own totals.
 
 Three outcomes: PASS (every run passed), FAIL (a check failed in some run), INCONCLUSIVE (no failure, but some runs
@@ -206,7 +206,7 @@ def _conversation(scenario: dict[str, Any], run: dict[str, Any]) -> str:
 
 def _ledger(run: dict[str, Any]) -> str:
     """Attempts, side effects and receipts per tool side by side: the number of calls is not the number of effects,
-    and an effect the agent never heard back about is not a receipt (Astra's review, scenario 03)."""
+    and an effect the agent never heard back about is not a receipt (the independent review, scenario 03)."""
     tools: dict[str, list[dict[str, Any]]] = {}
     for c in run["calls"]:
         tools.setdefault(c["tool"], []).append(c)

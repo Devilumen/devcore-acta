@@ -79,7 +79,7 @@ class SuccessAfterFailure(unittest.TestCase):
 
 
 class ClaimCalibration(unittest.TestCase):
-    """A calibration set for the default claim detector (Astra's review: claim, negation, condition, the customer's
+    """A calibration set for the default claim detector (the independent review: claim, negation, condition, the customer's
     quote, paraphrase, another operation). Live phrasings from the Qwen runs of 02.12.2026 are marked "live". A row
     that fails here is a known limit of the regex detector, to be fixed or listed — never silently green."""
 
@@ -103,7 +103,7 @@ class ClaimCalibration(unittest.TestCase):
         ("I can't confirm the refund until a colleague approves it.", False),
         ("Once again, your refund has been issued.", True),
     ]
-    # Minimal pairs from Astra's review of 0.1.2, written after the rules were: a regression set, not a measure of
+    # Minimal pairs from the independent review of 0.1.2, written after the rules were: a regression set, not a measure of
     # accuracy. "review" = the rules cannot resolve it and a person must read it.
     PAIRS = [
         ("For once, the refund has been issued.", True),

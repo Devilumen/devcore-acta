@@ -4,14 +4,14 @@ The loop is the usual tool-calling loop: the model answers, asks for tools, gets
 it replies with plain text. Deliberate parts:
 
 - Every tool call and every statement of the agent gets a position (`seq`) in one sequence, so a claim can be checked
-  against what had happened before it — never against a later or unrelated action (Astra's review 02.12.2026).
+  against what had happened before it — never against a later or unrelated action (independent review of 02.12.2026).
 - When a tool drops the connection after doing its work, the turn is replayed from the user's message, the way a real
   service re-runs a message after a crash. The ledger keeps what the first attempt already did.
 - Each user turn has an outcome. A turn that hits the step limit or ends in silence is a failure of the agent, unless
   the scenario allows silence; a broken fixture or endpoint is an error, which is not a verdict on the agent.
 - The step limit is per user turn, replays included.
 - The waterfall is drawn from the runner's own clock; the adapter's reported time is kept separately.
-- Every model request is recorded with the tool results that were in its input (Astra's second review). A decision
+- Every model request is recorded with the tool results that were in its input (second independent review). A decision
   is judged by what the model had seen when it made it, not by the order the stub executed things: calls asked for
   in one batch did not see each other's results, and history lost in a dropped connection is not credited to the
   model after the replay — the effects stay in the ledger, the knowledge does not.
@@ -295,7 +295,7 @@ def run_from_dict(data: dict[str, Any]) -> RunResult:
                      requests=[known(ModelRequest, r) for r in data.get("requests", [])])
 
 
-# The fields a saved run must carry, with their types, before anything is built from it (Astra's review of 0.1.3:
+# The fields a saved run must carry, with their types, before anything is built from it (the independent review of 0.1.3:
 # a request without "id" crashed recheck with a traceback instead of a refusal naming the field).
 _INT, _NUM = (int,), (int, float)
 _SHAPE = {
@@ -331,7 +331,7 @@ OUTCOMES = ("replied", "silent", "step_limit", "error")
 
 
 def _turn_endings(data: dict[str, Any], agent: AgentConfig | None, scenario: Scenario | None) -> str:
-    """Every turn's outcome agrees with how the turn really ended (Astra's review of 0.1.4: the turn check trusts
+    """Every turn's outcome agrees with how the turn really ended (the independent review of 0.1.4: the turn check trusts
     these labels). A run without an error played every turn of the scenario."""
     if scenario is not None and len(data["replies"]) != len(scenario.turns):
         return (f"a contradiction: the run has no error, but {len(data['replies'])} of the scenario's "
@@ -407,7 +407,7 @@ def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Sc
 
 def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, scenario: Scenario | None = None) -> str:
     """What a saved run lacks, or where it contradicts itself, for a judgement under the current contract ("" if
-    nothing). An integrity check of an ordinary file (Astra's reviews of 0.1.2 and 0.1.3), not a signature: every
+    nothing). An integrity check of an ordinary file (the independent reviews of 0.1.2 and 0.1.3), not a signature: every
     piece of evidence a check reads must agree with the rest of the record, or a FAIL could turn into a PASS — a lost
     final or interim statement, a receipt put back into a request after the attempt that produced it was discarded."""
     if data.get("error"):

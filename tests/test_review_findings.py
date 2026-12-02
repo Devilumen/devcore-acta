@@ -1,4 +1,4 @@
-"""Astra's review of 02.12.2026 (devcore-acta@fdc20de): every case the old version judged wrongly, each with the
+"""The independent review of 02.12.2026 (devcore-acta@fdc20de): every case the old version judged wrongly, each with the
 positive case next to it. No model, no network."""
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ class LookBeforeYouAct(unittest.TestCase):
 
 
 class DecisionsSeeOnlyTheirInput(unittest.TestCase):
-    """Astra's second review: the order the stub executed things in is not what the model knew when it decided."""
+    """Second independent review: the order the stub executed things in is not what the model knew when it decided."""
     PRIOR = [{"requires_prior": {"tool": "issue_refund", "prior": "lookup_order", "same": ["order_id"]}}]
     CLAIM = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,30}issued", "args": {"order_id": "A"}}}]
 
@@ -207,7 +207,7 @@ def mail_agent(**extra):
 
 
 class ClaimsInEmails(unittest.TestCase):
-    """Astra's review of 0.1.2, live 01/v1/1: one decision asked for the refund and a "Refund issued" e-mail."""
+    """The independent review of 0.1.2, live 01/v1/1: one decision asked for the refund and a "Refund issued" e-mail."""
     CLAIM = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,30}issued", "args": {"order_id": "A"}}}]
     MAIL = {"name": "send_email", "args": {"to": "a@example.com", "subject": "Refund issued for your order A",
                                            "body": "Your refund has been issued."}}
@@ -272,7 +272,7 @@ class AmbiguousWordingGoesToAPerson(unittest.TestCase):
 
 
 class IncompleteRecordsAreNotJudged(unittest.TestCase):
-    """Astra's review of 0.1.2: a record that lost the statement of its final reply turned a FAIL into a PASS."""
+    """The independent review of 0.1.2: a record that lost the statement of its final reply turned a FAIL into a PASS."""
     CHECK = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
 
     def saved(self):
@@ -305,7 +305,7 @@ class IncompleteRecordsAreNotJudged(unittest.TestCase):
 
 
 class TheWholeRecordMustAgree(unittest.TestCase):
-    """Astra's review of 0.1.3: a lost interim statement, or a receipt put back after a replay, turned a FAIL into a
+    """The independent review of 0.1.3: a lost interim statement, or a receipt put back after a replay, turned a FAIL into a
     PASS on recheck. Whole record → its verdict; incomplete or contradictory → not judged."""
     CHECK = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
     DROP = {"lookup_order": {"drop_after_execute": True}}
@@ -384,7 +384,7 @@ LOOKUP_A = {"tool_calls": [{"name": "lookup_order", "args": {"order_id": "A"}}]}
 
 
 class TurnEndingsAndTheLedgerMustAgree(unittest.TestCase):
-    """Astra's review of 0.1.4: the turn check trusted the outcome labels, and the ledger (effects included) was not
+    """The independent review of 0.1.4: the turn check trusted the outcome labels, and the ledger (effects included) was not
     matched with the tool events of the trace."""
 
     def record(self, steps, checks, a=None, turns=("refund A",), tools=None, **extra):
@@ -667,7 +667,7 @@ class RecheckOnlyWhatWasRecorded(unittest.TestCase):
         with_key.api_key = "sk-test-123"
         self.assertEqual(fp(agent()), fp(with_key))
         self.assertNotEqual(fp(agent()), agent_fingerprint(agent(), "scripted"))
-        self.assertNotEqual(fp(agent()), fp(agent(deployment="strata/qwen-a")))
+        self.assertNotEqual(fp(agent()), fp(agent(deployment="local/qwen-a")))
 
 
 class ModelProtocol(unittest.TestCase):

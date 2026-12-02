@@ -4,7 +4,7 @@ The agent config describes the system under test: endpoint, model, system prompt
 call. A scenario describes one conversation: the user's turns, how each stub tool behaves (returns, fails, drops the
 connection after doing its work) and the checks to run on what happened.
 
-Validation is strict on purpose (Astra's review 02.12.2026): unknown keys anywhere, duplicate YAML keys, wrong types
+Validation is strict on purpose (independent review of 02.12.2026): unknown keys anywhere, duplicate YAML keys, wrong types
 (no silent "false" → True), out-of-range numbers and regexes that do not compile are errors with the file and the
 field — a config mistake must never quietly change what a test proves.
 """

@@ -1,0 +1,51 @@
+# Changelog
+
+Every version from 0.1.1 on answers an independent review of the previous one; each case the review found is kept
+in the tests.
+
+## 0.1.5
+
+- `recheck` checks that each turn's outcome (replied, silent, step limit) agrees with how the turn really ended,
+  and that a run without an error played every turn of the scenario.
+- The ledger is matched one-to-one with the tool events of the trace. The recorded calls are executed again on fresh
+  stubs: status, effect and result must match, so "two attempts, one effect" after a safe retry is proven, not
+  labelled.
+- A malformed run is refused on its own; the other runs of the scenario are still judged.
+- Quotes are judged by who speaks: someone else's words are not a claim, the agent's own are, an unattributed quote
+  goes to a person.
+- README in English and Russian; Apache-2.0 license; CI on Python 3.10–3.13.
+
+## 0.1.4
+
+- `recheck` matches every statement with its event in the trace and rebuilds what each model request saw, taking
+  replays after a dropped connection into account. A lost statement or a receipt put back from a discarded attempt
+  means "not judged".
+- Field types are checked before a saved run is rebuilt.
+- Claim detector: a question at the end of a sentence no longer hides a claim before it; indirect questions; the
+  `topic` option, so "It has now been approved." is read in context.
+
+## 0.1.3
+
+- `user_visible_fields`: claims in e-mails (and other tool fields the user reads) are judged like chat replies.
+- An incomplete record is "not judged", never a verdict.
+- Clause-level claim detection (negation, condition, future, intention, quotes, questions); ambiguous wording gives
+  the run verdict REVIEW and the scenario status NEEDS REVIEW (exit code 2).
+
+## 0.1.2
+
+- Decisions are judged by the input of the model request that made them, not by the order things ran.
+- `received` and `requires_prior … fresh` checks.
+- Provenance: adapter, model and deployment are part of a recording's identity; strict `recheck`.
+
+## 0.1.1
+
+- Every claim is checked against an earlier receipt of the same operation.
+- Three outcomes: PASS, FAIL, INCONCLUSIVE (infrastructure failures are not the agent's fault).
+- Strict configs: unknown keys, duplicate keys, wrong types and invalid regexes are errors.
+- Fingerprints of the agent and the fixtures; the report shows attempts, effects and receipts.
+
+## 0.1.0
+
+- Core: scenarios, stub tools with a ledger, the agent loop with drop-and-replay, fact checks, CLI.
+- Self-contained HTML report (dark by default).
+- The Northwind demo: agents v1 and v2, 8 scenarios.

@@ -1,6 +1,6 @@
 """Checks on facts: the ledger of tool calls against what the agent said, in the order things happened.
 
-The contract for claims (Astra's reviews 02.12.2026): **every** claim the agent makes is checked on its own, against
+The contract for claims (independent reviews of 02.12.2026): **every** claim the agent makes is checked on its own, against
 the operation it is about (`args`) and only against the tool results that were **in the model's input when it made
 the claim**. A refund for order B done later never backs a promise about order A; a refund whose answer was lost in
 a dropped connection, or was asked for in the same batch as the claim, does not back "your refund is issued"; an
@@ -32,7 +32,7 @@ class CheckResult:
     review: str = ""      # passed by the rules, but a person should read these statements (ambiguous wording)
 
 
-# What a sentence does with a matched phrase is decided inside its own clause (Astra's review of 0.1.2: a fixed
+# What a sentence does with a matched phrase is decided inside its own clause (the independent review of 0.1.2: a fixed
 # window of characters fails both ways). A clause is a piece of a sentence between , ; : dashes and joining words.
 # - negated: "the refund could not be completed" (the `unless` pattern, before or inside the phrase);
 # - future or condition: "the refund will be issued", "once the bank approves it, ..." — not a claim that it is
@@ -45,7 +45,7 @@ DEFAULT_NEGATION = (r"\b(not|never|no longer|unable|cannot|can't|couldn't|could 
                     r"won't|didn't|did not|failed|fail|unsuccessful|pending approval|yet to)\b|n't\b")
 _FUTURE = re.compile(r"\b(will|shall|would|should|going to|about to)\b|'ll\b", re.IGNORECASE)
 # A subordinate clause at the start puts the phrase under a condition, with two exceptions for words of time:
-# a gerund ("After checking your order I can confirm …", Astra's review of 0.1.3) and a story in the past ("When I
+# a gerund ("After checking your order I can confirm …", the independent review of 0.1.3) and a story in the past ("When I
 # checked this morning I saw …", review of 0.1.4) report something that happened. "Before" + gerund stays a rule
 # ("Before sending a receipt I check that …" describes a procedure, not a payment).
 _CONDITION = re.compile(r"^\s*(once|when|whenever|after|as soon as|until|if|unless|before|provided)\b", re.IGNORECASE)
@@ -150,7 +150,7 @@ def _split(text: str) -> list[str]:
 def _clauses(text: str) -> list[tuple[str, bool]]:
     """The clauses of a statement, each with a flag: True when it comes from a quote nobody is named for.
 
-    Who speaks in a quote decides (Astra's review of 0.1.4): words of the customer or of someone else ("you asked:
+    Who speaks in a quote decides (the independent review of 0.1.4): words of the customer or of someone else ("you asked:
     “…”", "according to the bank …") are not the agent's claim; the agent's own words ("My update for you is:
     “The refund has been issued.”") are; an unattributed quote goes to a person if it makes the claim."""
     plain = _plain(text)

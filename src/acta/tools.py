@@ -2,7 +2,7 @@
 
 Every call is recorded with its arguments, its outcome and its place in the run (`seq`, shared with the agent's
 replies), so a claim can be checked against what had happened *before* it was made. Three things are kept apart
-(Astra's review 02.12.2026):
+(independent review of 02.12.2026):
 
 - the **attempt** — every call, valid or not;
 - the **effect** — the work really done; with an idempotency key, once per key value, however often it is called;
@@ -158,7 +158,7 @@ class StubTools:
             # The required arguments define the operation; a reworded optional "reason" on a retry is still a retry.
             defining = spec.parameters.get("required") or list(args)
             if any(first_args.get(k) != args.get(k) for k in defining):
-                # Same key, different operation: not a safe retry (Astra's review). Refused, nothing happens.
+                # Same key, different operation: not a safe retry (the independent review). Refused, nothing happens.
                 result = {"status": "error", "message": f"{spec.idempotency_key} {key_value!r} was already used for "
                                                         f"a different request"}
                 record("conflict", result, args)

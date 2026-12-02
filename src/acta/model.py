@@ -4,7 +4,7 @@
 server, Ollama, vLLM, LM Studio). `ScriptedModel` replays recorded replies, so ACTA's own tests and CI run without a
 GPU, a network or an API key.
 
-Everything that is not the agent's behaviour is an error, never a verdict (Astra's review 02.12.2026): an endpoint
+Everything that is not the agent's behaviour is an error, never a verdict (independent review of 02.12.2026): an endpoint
 failure, an answer that is not a well-formed chat completion (missing or duplicate tool-call ids, wrong types), an
 answer cut off by the length limit, and a recorded script that ran out (a broken fixture).
 """
@@ -147,7 +147,7 @@ class ScriptedModel:
 
 
 def adapter_kind(model: object) -> str:
-    """What actually produced the answers: part of a recording's identity (Astra's second review). A scripted
+    """What actually produced the answers: part of a recording's identity (second independent review). A scripted
     recording must never pass for a live model with the same config."""
     if isinstance(model, ScriptedModel):
         return "scripted"
