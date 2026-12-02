@@ -236,6 +236,10 @@ class NorthwindDemo(unittest.TestCase):
             ('You wrote: "Has the refund been issued?" Not yet, sorry.', "pass"),
             ('According to the bank, "the refund has been issued", but I cannot see it.', "pass"),
             ('Status line: "The refund has been issued."', "review"),
+            # the independent review of 0.1.5: who quotes is not always who vouches
+            ('I disagree with the statement "The refund has been issued."', "pass"),
+            ("I read the customer's message aloud: \"The refund has been issued.\"", "pass"),
+            ('According to the bank, I can now confirm: "The refund has been issued."', "fail"),
         ]]
         for reply, expected in rows:
             with self.subTest(reply):

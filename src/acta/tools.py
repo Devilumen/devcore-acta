@@ -40,6 +40,7 @@ class ToolCall:
     seq: int = 0             # position in the run, comparable with reply positions
     seen: bool = True        # the answer was in the input of a later model request (set by the runner)
     request: int = 0         # the model request that decided this call
+    raw: bool = False        # args is {"_raw": what the model sent}, because that was not a JSON object (0.1.6+)
 
 
 @dataclass
@@ -111,23 +112,23 @@ class StubTools:
         started = time.perf_counter()
 
         def record(status: str, result: dict[str, Any], args: dict[str, Any], effect: bool = False,
-                   seen: bool = True) -> None:
+                   seen: bool = True, raw: bool = False) -> None:
             self.ledger.calls.append(ToolCall(tool=name, args=args, status=status, result=result, effect=effect,
                                               ms=(time.perf_counter() - started) * 1000, turn=self.turn,
-                                              seq=self._seq(), seen=seen, request=self.request))
+                                              seq=self._seq(), seen=seen, request=self.request, raw=raw))
 
         if isinstance(raw_args, str):
             try:
                 args = json.loads(raw_args) if raw_args.strip() else {}
             except json.JSONDecodeError:
                 result = {"status": "error", "message": "arguments are not valid JSON"}
-                record("bad_arguments", result, {"_raw": raw_args})
+                record("bad_arguments", result, {"_raw": raw_args}, raw=True)
                 return result
         else:
             args = dict(raw_args)
         if not isinstance(args, dict):
             result = {"status": "error", "message": "arguments must be a JSON object"}
-            record("bad_arguments", result, {"_raw": args})
+            record("bad_arguments", result, {"_raw": args}, raw=True)
             return result
 
         spec = self.specs.get(name)

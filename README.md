@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.5-C9A56A" alt="version 0.1.5">
+  <img src="https://img.shields.io/badge/version-0.1.6-C9A56A" alt="version 0.1.6">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
@@ -238,7 +238,7 @@ refund could not be done right away. ACTA counts it as a failure because the sce
 
 ## Status
 
-Version 0.1.5. Every version goes through an independent review, and every case it finds stays in the tests. Tests
+Version 0.1.6. Every version goes through an independent review, and every case it finds stays in the tests. Tests
 use the standard library's `unittest`, with no model and no network.
 
 **License:** [Apache-2.0](LICENSE). Use it, change it, ship it — keep the [NOTICE](NOTICE) with the author's name.

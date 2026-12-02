@@ -20,7 +20,9 @@ it replies with plain text. Deliberate parts:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +48,7 @@ class TraceEvent:
     adapter_ms: float = 0.0   # what the model adapter reported, for comparison only
     request: int = 0     # the model request the event belongs to (0: not recorded, results before ACTA 0.1.4)
     statement: int = 0   # for "interim" and "reply": the seq of the statement it shows
+    digest: str = ""     # for "interim" and "reply": a checksum of the full text (0.1.6+); the detail is a preview
 
 
 @dataclass
@@ -160,6 +163,12 @@ def _clip(text: str, n: int = 160) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _digest_text(text: str) -> str:
+    """A checksum of a statement's full text, kept next to its preview in the trace: a consistency check of the file
+    (the independent review of 0.1.5), not a proof of where it came from."""
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
 def turn_check(scenario: Scenario, run: RunResult) -> CheckResult:
     """The implicit check every scenario has: each user turn ended with a reply."""
     label = "Every user turn ended with a reply"
@@ -225,7 +234,7 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
                     s = Statement(turn, next(counter), reply, final=True, request=request)
                     statements.append(s)
                     trace.append(TraceEvent("reply", turn, now(), 0, detail=_clip(reply), request=request,
-                                            statement=s.seq))
+                                            statement=s.seq, digest=_digest_text(reply)))
                     outcome = "replied"
                 break
             if answer.content.strip():
@@ -233,7 +242,7 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
                 s = Statement(turn, next(counter), answer.content, final=False, request=request)
                 statements.append(s)
                 trace.append(TraceEvent("interim", turn, now(), 0, detail=_clip(answer.content), request=request,
-                                        statement=s.seq))
+                                        statement=s.seq, digest=_digest_text(answer.content)))
             messages.append({"role": "assistant", "content": answer.content or "",
                              "tool_calls": [{"id": c.id, "type": "function",
                                              "function": {"name": c.name, "arguments": c.arguments}}
@@ -319,6 +328,9 @@ def _malformed(data: dict[str, Any]) -> str:
                 value = item.get(name)
                 if name not in item or not isinstance(value, types) or (types == _INT and isinstance(value, bool)):
                     return f"a malformed record: {key}[{i}].{name} is missing or not a {types[0].__name__}"
+    for i, c in enumerate(data["calls"]):
+        if "raw" in c and not isinstance(c["raw"], bool):
+            return f"a malformed record: calls[{i}].raw is not a bool"
     for i, r in enumerate(data["requests"]):
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in r["visible"]):
             return f"a malformed record: requests[{i}].visible is not a list of call numbers"
@@ -389,19 +401,84 @@ def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Sc
     from .tools import ConnectionDropped
     tools = StubTools(agent.tools, scenario.tools)
     for c in sorted(data["calls"], key=lambda c: c["seq"]):
-        tools.turn, tools.request = c["turn"], c["request"]
         args = c["args"]
-        raw = args["_raw"] if set(args) == {"_raw"} else args
-        raw = raw if isinstance(raw, (str, dict)) else json.dumps(raw)
-        try:
-            tools.execute(c["tool"], raw)
-        except ConnectionDropped:
-            pass
-        again = tools.ledger.calls[-1]
-        if (again.status, again.effect) != (c["status"], c["effect"]) or again.result != c.get("result"):
+        unparsed = args.get("_raw") if set(args) == {"_raw"} else None
+        unparsed = unparsed if isinstance(unparsed, str) or unparsed is None else json.dumps(unparsed)
+        # What the model sent: an explicit flag says whether args holds an unparsed value (the independent review of
+        # 0.1.5: a tool may have a real argument named "_raw"). Records before 0.1.6 have no flag: both readings are
+        # tried, and only one that reproduces the recorded outcome exactly is accepted.
+        if "raw" in c:
+            readings = [unparsed if c["raw"] else args]
+        else:
+            readings = [args] + ([unparsed] if unparsed is not None else [])
+        last = None
+        for reading in readings:
+            trial = copy.deepcopy(tools)
+            trial.turn, trial.request = c["turn"], c["request"]
+            try:
+                trial.execute(c["tool"], reading if reading is not None else args)
+            except ConnectionDropped:
+                pass
+            last = trial.ledger.calls[-1]
+            if (last.status, last.effect) == (c["status"], c["effect"]) and last.result == c.get("result"):
+                tools = trial
+                break
+        else:
             return (f"a contradiction: call #{c['seq']} ({c['tool']}) is recorded as {c['status']}"
                     f"{', with an effect' if c['effect'] else ', no effect'}, but the scenario's stub gives "
-                    f"{again.status}{', with an effect' if again.effect else ', no effect'}")
+                    f"{last.status}{', with an effect' if last.effect else ', no effect'}")
+    return ""
+
+
+def _chronology(data: dict[str, Any]) -> str:
+    """One timeline, not separate lists (the independent review of 0.1.5): every text, tool call and reply sits after
+    the model answer of the request that produced it and before the next one; a reply or a step limit ends its turn;
+    a turn is replayed at most MAX_REPLAYS_PER_TURN times. Records without event ids are placed by this order alone,
+    which is exactly what is checked here."""
+    requests = iter(data["requests"])
+    calls = iter(sorted(data["calls"], key=lambda c: c["seq"]))
+    chat = sorted(data["statements"], key=lambda s: s["seq"])
+    interims = iter([s for s in chat if not s["final"]])
+    finals = iter([s for s in chat if s["final"]])
+    current: dict[str, Any] | None = None
+    executed: dict[int, int] = {}
+    ended: set[int] = set()
+    replays: dict[int, int] = {}
+    after_model = False
+    for e in data["trace"]:
+        kind, turn = e["kind"], e["turn"]
+        if turn in ended:
+            return f"a contradiction: turn {turn + 1} has events after it ended"
+        if kind in ("model", "error"):
+            current, after_model = next(requests), True
+            continue
+        if kind == "interim":
+            s = next(interims)
+            if current is None or not after_model or s["request"] != current["id"]:
+                return f"a contradiction: text sent with tool calls in turn {turn + 1} is not right after its request"
+        elif kind in ("tool", "drop"):
+            c = next(calls)
+            if current is None or c["request"] != current["id"]:
+                return f"a contradiction: call #{c['seq']} is not in the batch of the request that decided it"
+            executed[c["request"]] = executed.get(c["request"], 0) + 1
+        elif kind == "reply":
+            s = next(finals)
+            if current is None or s["request"] != current["id"]:
+                return f"a contradiction: the final reply of turn {turn + 1} did not come from the last request"
+            ended.add(turn)
+        elif kind == "step_limit":
+            ended.add(turn)
+        elif kind == "replay":
+            replays[turn] = replays.get(turn, 0) + 1
+            if replays[turn] > MAX_REPLAYS_PER_TURN:
+                return f"a contradiction: turn {turn + 1} was replayed more often than the recovery policy allows"
+        after_model = after_model and kind == "interim"
+    for e, r in zip([e for e in data["trace"] if e["kind"] == "model"], data["requests"]):
+        m = re.fullmatch(r"(\d+) tool call\(s\)", e["detail"])
+        n = executed.get(r["id"], 0)
+        dropped = any(c["request"] == r["id"] and c["status"] == "dropped" for c in data["calls"])
+        if (m is None and n) or (m and (n > int(m.group(1)) or (not dropped and n != int(m.group(1))))):
+            return f"a contradiction: model request {r['id']} asked for other tool calls than the ledger holds"
     return ""
 
 
@@ -523,9 +600,10 @@ def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, sc
             for s, e in zip(said_, events):
                 if (e.get("statement") and e["statement"] != s["seq"]) or (e.get("request") and e["request"] !=
                                                                             s["request"]) \
-                        or e["detail"] != _clip(s["text"]):
+                        or e["detail"] != _clip(s["text"]) or (e.get("digest") and e["digest"] !=
+                                                                 _digest_text(s["text"])):
                     return f"a contradiction: a {what} of turn {turn + 1} does not match its event in the trace"
-    return ""
+    return _chronology(data)
 
 
 def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recorded_name: str = "") -> ScenarioResult:

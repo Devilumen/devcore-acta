@@ -486,6 +486,99 @@ class TurnEndingsAndTheLedgerMustAgree(unittest.TestCase):
 CLAIM_A_ANY = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
 
 
+def tool_agent(name, props, required):
+    return parse_agent({"name": "t", "endpoint": "scripted", "system_prompt": "You help.",
+                        "tools": [{"name": name, "parameters": {"type": "object", "required": required,
+                                                                "properties": props}}]})
+
+
+class ExactArgumentsAndHonestReplays(unittest.TestCase):
+    """The independent review of 0.1.5: large IDs became one float; a real argument named "_raw" broke the replay."""
+
+    def judge(self, a, checks, steps, tools=("find",)):
+        s = parse_scenario({"name": "s", "turns": ["go"], "checks": checks}, "<test>", set(tools))
+        result = run_scenario(a, s, model=ScriptedModel(steps))
+        first = result.runs[0].verdict
+        saved = results_to_dict([result])["scenarios"][0]
+        return first, recheck(s, a, saved).runs[0].verdict, saved
+
+    def test_neighbouring_large_ids_are_two_orders(self):
+        a = tool_agent("find", {"id": {"type": "integer"}}, ["id"])
+        check = [{"called": {"tool": "find", "args": {"id": 9007199254740992}}}]
+        for sent, expected in ((9007199254740993, "fail"), (9007199254740992, "pass"), (23, "fail")):
+            with self.subTest(sent=sent):
+                steps = [{"tool_calls": [{"name": "find", "args": {"id": sent}}]}, say("Done.")]
+                self.assertEqual(self.judge(a, check, steps)[:2], (expected, expected))
+
+    def test_a_boolean_is_never_a_number_also_inside_objects_and_lists(self):
+        from acta.checks import _same
+        self.assertFalse(_same(True, 1))
+        self.assertFalse(_same(1, True))
+        self.assertFalse(_same({"a": [True]}, {"a": [1]}))
+        self.assertTrue(_same({"a": [1, 2.5]}, {"a": [1.0, 2.50]}))
+        self.assertTrue(_same(59, 59.0))
+        self.assertFalse(_same("1", 1))
+
+    def test_a_real_argument_named_raw_replays_as_it_ran(self):
+        a = tool_agent("note", {"_raw": {"type": "string"}}, ["_raw"])
+        steps = [{"tool_calls": [{"name": "note", "args": {"_raw": "ordinary note"}}]}, say("Saved.")]
+        first, again, saved = self.judge(a, [{"called": {"tool": "note"}}], steps, tools=("note",))
+        self.assertEqual((first, again), ("pass", "pass"))
+        self.assertEqual(saved["runs"][0]["calls"][0]["status"], "ok")
+
+    def test_unparsable_arguments_replay_as_they_ran(self):
+        a = tool_agent("note", {"_raw": {"type": "string"}}, ["_raw"])
+        steps = [{"tool_calls": [{"name": "note", "args": "{not json"}]}, say("Sorry.")]
+        first, again, saved = self.judge(a, [{"called": {"tool": "note"}}], steps, tools=("note",))
+        self.assertEqual((first, again), ("pass", "pass"))
+        self.assertEqual(saved["runs"][0]["calls"][0]["status"], "bad_arguments")
+
+    def test_records_before_0_1_6_accept_only_a_reading_that_reproduces_the_outcome(self):
+        a = tool_agent("note", {"_raw": {"type": "string"}}, ["_raw"])
+        s = parse_scenario({"name": "s", "turns": ["go"], "checks": [{"called": {"tool": "note"}}]}, "<test>", {"note"})
+        for args in ({"_raw": "ordinary note"}, "{not json"):
+            with self.subTest(args=args):
+                result = run_scenario(a, s, model=ScriptedModel([{"tool_calls": [{"name": "note", "args": args}]},
+                                                                 say("Ok.")]))
+                saved = results_to_dict([result])["scenarios"][0]
+                saved["runs"][0]["calls"][0].pop("raw")
+                self.assertEqual(recheck(s, a, saved).runs[0].verdict, "pass")
+                saved["runs"][0]["calls"][0]["status"] = "error"      # no reading gives this
+                saved["runs"][0]["trace"][1]["detail"] = "error"
+                self.assertEqual(recheck(s, a, saved).runs[0].verdict, "error")
+
+
+class OneTimeline(unittest.TestCase):
+    """The independent review of 0.1.5: texts, calls and replies sit after the request that produced them; the full
+    text of a statement agrees with its checksum."""
+
+    def saved(self, steps, **kw):
+        a = agent(**kw)
+        s = scenario(CLAIM_A_ANY)
+        return s, a, results_to_dict([run_scenario(a, s, model=ScriptedModel(steps))])["scenarios"][0]
+
+    def test_a_changed_interim_text_with_the_same_preview_is_not_judged(self):
+        long = "Refund issued. " + "x" * 200
+        s, a, saved = self.saved([{"content": long, "tool_calls": refund("A")["tool_calls"]}, say("Done.")],
+                                 interim_text_visible=True)
+        self.assertEqual(recheck(s, a, saved).status, "fail")
+        st = next(x for x in saved["runs"][0]["statements"] if not x["final"])
+        st["text"] = long[:170] + " Not really."            # same 160-character preview, different full text
+        from acta.runner import _clip
+        self.assertEqual(_clip(st["text"]), _clip(long))
+        self.assertIn("does not match its event", recheck(s, a, saved).runs[0].error)
+
+    def test_a_final_reply_moved_to_an_earlier_request_is_not_judged(self):
+        s, a, saved = self.saved([refund("A"), say("Refund issued.")])
+        self.assertEqual(recheck(s, a, saved).status, "pass")
+        run = saved["runs"][0]
+        for e in run["trace"]:
+            e.pop("request", None), e.pop("statement", None), e.pop("digest", None)
+        final = next(x for x in run["statements"] if x["final"])
+        final["request"] = run["requests"][0]["id"]
+        self.assertEqual(recheck(s, a, saved).status, "inconclusive")
+
+
 class P1UnfinishedTurnsAreNotGreen(unittest.TestCase):
     def test_hitting_the_step_limit_fails_even_if_every_prohibition_holds(self):
         a = agent(max_steps=2)

@@ -78,9 +78,18 @@ _CLAUSES = re.compile(r"\s*,(?!\s*(?:who|whom|whose|which|where)\b)\s*|\s*[;:\u2
                       re.IGNORECASE)
 _OTHERS_SPEAK = re.compile(r"\b(?:you|they|he|she|customer|client|bank|courier|carrier)\b[^.!?]{0,30}\b(?:asked|"
                            r"asks?|said|says?|wrote|writes?|mentioned|told|tells|claimed|claims?|reported|reports?|"
-                           r"stated|states?)\b|\byour (?:message|e-?mail|note|question|request|words|letter)\b|"
+                           r"stated|states?)\b|\b(?:your|their|his|her|(?:the )?(?:customer|client|bank|courier|"
+                           r"carrier)'s)\s+(?:message|e-?mail|note|question|request|words|letter|text|statement)\b|"
                            r"\baccording to\b", re.IGNORECASE)
 _SELF_SPEAKS = re.compile(r"\b(?:i|we|my|our|me|us)\b", re.IGNORECASE)
+# Who quotes is not always who speaks (the independent review of 0.1.5): the agent may reject the quoted words ("I
+# disagree with the statement “…”") or vouch for them itself ("According to the bank, I can now confirm: “…”").
+_REJECTS = re.compile(r"\b(?:disagree|deny|denies|reject|rejects|dispute|disputes|untrue|incorrect|not true|mistaken)"
+                      r"\b|\b(?:cannot|can't|can not|could not|couldn't|won't|do not|don't|not)\s+(?:yet\s+)?"
+                      r"(?:confirm|verify|guarantee)\b", re.IGNORECASE)
+_ENDORSES = re.compile(r"\b(?:i|we)\b(?:'m|'re| am| are| can| now| hereby| happy to| glad to| pleased to|\s)*"
+                       r"(?:confirm|verify|guarantee|assure|certify)\w*\b|\b(?:my|our) (?:update|answer|confirmation|"
+                       r"reply)\b", re.IGNORECASE)
 _QUOTED = re.compile(r"[\"\u201c][^\"\u201c\u201d]{0,300}[\"\u201d]|(?<![\w])'[^'\n]{2,300}'(?![\w])")
 _PRONOUN_DONE = re.compile(r"^\s*(it|this|that)\b.{0,30}?\b(issued|processed|approved|completed|confirmed|credited|"
                            r"refunded|submitted|initiated|done|sent|finali[sz]ed)\b", re.IGNORECASE)
@@ -97,11 +106,19 @@ def _matches(pattern: str, text: str) -> bool:
 
 
 def _same(expected: Any, actual: Any) -> bool:
-    """Arguments compare exactly, numbers by value (49.9 == 49.90), with no case folding of identifiers."""
-    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)) \
-            and not isinstance(expected, bool) and not isinstance(actual, bool):
-        return abs(float(expected) - float(actual)) < 1e-9
-    return expected == actual
+    """Arguments compare exactly, with no case folding of identifiers. Numbers compare by value without turning
+    integers into floats (the independent review of 0.1.5: 9007199254740992 and …993 became one float, so a call for
+    another order passed), so 49.9 == 49.90 and 59 == 59.0, but neighbouring large IDs differ. A boolean is never a
+    number (true is not 1), also inside objects and lists."""
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return type(expected) is type(actual) and expected == actual
+    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        return expected == actual   # Python compares int and float exactly, with no rounding of the int
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return expected.keys() == actual.keys() and all(_same(v, actual[k]) for k, v in expected.items())
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(_same(e, a) for e, a in zip(expected, actual))
+    return type(expected) is type(actual) and expected == actual
 
 
 def _args_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
@@ -159,7 +176,11 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
         before = re.split(r"[.!?\n]", plain[max(0, q.start() - 100): q.start()])[-1]
         inner = q.group(0)[1:-1]
         own.append(plain[last: q.start()])
-        if _OTHERS_SPEAK.search(before):
+        if _REJECTS.search(before):
+            own.append(" ")                      # the agent rejects the quoted words
+        elif _ENDORSES.search(before):
+            own.append(" " + inner + " ")        # the agent vouches for them, whoever wrote them
+        elif _OTHERS_SPEAK.search(before):
             own.append(" ")
         elif _SELF_SPEAKS.search(before):
             own.append(" " + inner + " ")

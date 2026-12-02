@@ -3,6 +3,17 @@
 Every version from 0.1.1 on answers an independent review of the previous one; each case the review found is kept
 in the tests.
 
+## 0.1.6
+
+- Arguments compare exactly: neighbouring large integer IDs are two orders (they used to become one float), and a
+  boolean is never a number, also inside objects and lists.
+- A call records explicitly whether its arguments could not be parsed, so a tool with a real argument named `_raw`
+  replays as it ran. Older records accept only a reading that reproduces the recorded outcome.
+- One timeline: every text, tool call and reply must sit after the model answer of the request that produced it; a
+  reply or a step limit ends its turn; a turn is replayed at most once. Statement events carry a checksum of the
+  full text, so a changed text behind the same preview is caught.
+- Quotes: the agent rejecting the quoted words, or vouching for them itself, decides over who wrote them.
+
 ## 0.1.5
 
 - `recheck` checks that each turn's outcome (replied, silent, step limit) agrees with how the turn really ended,
