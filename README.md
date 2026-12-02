@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
   <img src="https://img.shields.io/badge/dependencies-1%20(pyyaml)-555555" alt="one dependency">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
 </p>
 
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
@@ -246,8 +247,7 @@ refund could not be done right away. ACTA counts it as a failure because the sce
 Version 0.1.4. Every version goes through an independent review, and every case it finds stays in the tests. Tests
 use the standard library's `unittest`, with no model and no network.
 
-**License:** not chosen yet. Until then the code is open for reading and evaluation, not for use in your own projects.
-Get in touch if you need it.
+**License:** [Apache-2.0](LICENSE). Use it, change it, ship it — keep the [NOTICE](NOTICE) with the author's name.
 
 ## Author
 

@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
   <img src="https://img.shields.io/badge/dependencies-1%20(pyyaml)-555555" alt="one dependency">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
 </p>
 
 <p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
@@ -245,8 +246,8 @@ checks:
 Версия 0.1.4. Каждая версия проходит независимое ревью, найденные случаи остаются в тестах. Тесты — на stdlib
 `unittest`, без модели и сети.
 
-**Лицензия** ещё не выбрана. Пока её нет, код открыт для чтения и оценки, но не для использования в своих проектах.
-Если нужно — напишите.
+**Лицензия:** [Apache-2.0](LICENSE). Используйте, меняйте, встраивайте — сохраняя файл [NOTICE](NOTICE) с именем
+автора.
 
 ## Автор
 
