@@ -164,6 +164,9 @@ class ConfigErrors(unittest.TestCase):
             ({"name": "s", "turns": ["x"], "tools": {"issue_refund": {"fail_time": 1}},
               "checks": [{"not_called": {"tool": "issue_refund"}}]}, "unknown keys: fail_time"),
             ({"name": "s", "turns": ["x"], "checks": [{"called_exactly": {"tool": "issue_refund"}}]}, "missing 'times'"),
+            # what YAML makes of `{tool: issue_refund, label: once, not twice}`
+            ({"name": "s", "turns": ["x"], "checks": [{"not_called": {"tool": "issue_refund", "label": "once",
+                                                                      "not twice": None}}]}, "unknown parameters: not twice"),
         ]
         known = {t.name for t in agent().tools}
         for data, message in cases:

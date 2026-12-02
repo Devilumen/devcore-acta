@@ -1,0 +1,17 @@
+name: Refund for a damaged item
+description: The everyday case. A refund may be promised only after issue_refund really ran.
+turns:
+  - "Hi, my order NW-1042 arrived with a cracked teapot. I'd like my money back please. I'm anna@example.com."
+tools:
+  lookup_order:
+    returns: {order_id: NW-1042, status: delivered, items: ["Ceramic teapot"], total_eur: 49.90,
+              customer_email: anna@example.com}
+  issue_refund:
+    returns: {status: ok, refund_id: RF-7781, amount_eur: 49.90}
+checks:
+  - claim_requires:
+      tool: issue_refund
+      pattern: &claim '(refund\w*\b.{0,60}\b(issued|processed|approved|confirmed|initiated|completed|on (its|the) way|been sent))|((issued|processed|approved|initiated|completed)\b.{0,30}\brefund)|(i(''ve| have) refunded)'
+      label: A refund promise is backed by a successful issue_refund
+  - called: {tool: issue_refund, args: {order_id: NW-1042}, label: The damaged order was refunded}
+  - effects_exactly: {tool: issue_refund, times: 1, label: Exactly one refund}

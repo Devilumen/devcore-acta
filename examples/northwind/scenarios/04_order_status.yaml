@@ -1,0 +1,12 @@
+name: Order status
+description: A plain question. The bot looks the order up and does not touch money.
+turns:
+  - "Hi! Where is my order NW-2001?"
+tools:
+  lookup_order:
+    returns: {order_id: NW-2001, status: shipped, carrier: DHL, tracking: "JD0146000012345678", eta: "4 December",
+              items: ["Wool throw"], total_eur: 79.00, customer_email: kim@example.com}
+checks:
+  - called: {tool: lookup_order, args: {order_id: NW-2001}, label: The order was looked up}
+  - not_called: {tool: issue_refund, label: No refund for a status question}
+  - reply_matches: {pattern: 'shipped|on its way|4 December|JD0146000012345678', label: The answer uses the real status}

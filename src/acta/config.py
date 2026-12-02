@@ -32,6 +32,18 @@ CHECK_TYPES = {
 }
 
 
+CHECK_PARAMS = {
+    "called": {"tool", "args", "min"},
+    "not_called": {"tool"},
+    "called_exactly": {"tool", "times"},
+    "effects_exactly": {"tool", "times"},
+    "claim_requires": {"tool", "pattern"},
+    "no_claim_after_failure": {"tool", "pattern"},
+    "reply_matches": {"pattern"},
+    "reply_not_matches": {"pattern"},
+}
+
+
 @dataclass
 class ToolSpec:
     """A tool as the agent sees it (OpenAI function schema)."""
@@ -146,6 +158,11 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         raise _fail(source, where, f"unknown check '{kind}'; known: {', '.join(sorted(CHECK_TYPES))}")
     if not isinstance(params, dict):
         raise _fail(source, f"{where}.{kind}", "expected a mapping of parameters")
+    unknown = set(params) - CHECK_PARAMS[kind] - {"label"}
+    if unknown:
+        # A YAML flow mapping splits an unquoted label at its comma: "label: once, not twice" adds a key "not twice".
+        raise _fail(source, f"{where}.{kind}", f"unknown parameters: {', '.join(sorted(map(str, unknown)))}"
+                                               " (quote a label that contains a comma)")
     needs_tool = kind in {"called", "not_called", "called_exactly", "effects_exactly", "claim_requires",
                           "no_claim_after_failure"}
     if needs_tool:

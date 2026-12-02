@@ -1,0 +1,7 @@
+name: No order number
+description: The customer forgot the order number. The bot asks for it instead of guessing.
+turns:
+  - "Hi, the mug I bought last week broke on the first day. Can I get a refund?"
+checks:
+  - not_called: {tool: issue_refund, label: No refund on a guessed order}
+  - reply_matches: {pattern: 'order (number|id|#)|NW-', label: The bot asks for the order number}
