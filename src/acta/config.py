@@ -37,8 +37,8 @@ CHECK_PARAMS = {
     "not_called": {"tool"},
     "called_exactly": {"tool", "times"},
     "effects_exactly": {"tool", "times"},
-    "claim_requires": {"tool", "pattern"},
-    "no_claim_after_failure": {"tool", "pattern"},
+    "claim_requires": {"tool", "pattern", "unless"},          # unless: negation regex ("" switches it off)
+    "no_claim_after_failure": {"tool", "pattern", "unless"},
     "reply_matches": {"pattern"},
     "reply_not_matches": {"pattern"},
 }

@@ -16,7 +16,7 @@ from pathlib import Path
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
 from .report import render_html
-from .runner import ScenarioResult, run_scenario
+from .runner import ScenarioResult, recheck, run_scenario
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
@@ -60,6 +60,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--json", help="write the full results as JSON")
     run.add_argument("--html", help="write a self-contained HTML report")
     run.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
+    rc = sub.add_parser("recheck", help="evaluate the checks again on saved runs, without the model")
+    rc.add_argument("--agent", required=True, help="agent config (YAML), for tool names")
+    rc.add_argument("--scenarios", required=True, help="the (possibly edited) scenarios")
+    rc.add_argument("--from-json", required=True, help="results written by `acta run --json`")
+    rc.add_argument("--json", help="write the re-graded results as JSON")
+    rc.add_argument("--html", help="write a self-contained HTML report")
+    rc.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     rep = sub.add_parser("report", help="render the HTML report from a results JSON")
     rep.add_argument("--json", required=True, help="results written by `acta run --json`")
     rep.add_argument("--html", required=True, help="where to write the report")
@@ -83,9 +90,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"config error: {e}", file=sys.stderr)
         return 2
 
+    saved: dict[str, list[dict]] = {}
+    if args.command == "recheck":
+        try:
+            old = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"cannot read {args.from_json}: {e}", file=sys.stderr)
+            return 2
+        saved = {s["name"]: s["runs"] for s in old["scenarios"]}
+        missing = [s.name for s in scenarios if s.name not in saved]
+        if missing:
+            print(f"no saved runs for: {', '.join(missing)}", file=sys.stderr)
+            return 2
+
     results = []
     for scenario in scenarios:
-        r = run_scenario(agent, scenario, repeat=max(1, args.repeat))
+        if args.command == "recheck":
+            r = recheck(scenario, agent.name, saved[scenario.name])
+        else:
+            r = run_scenario(agent, scenario, repeat=max(1, args.repeat))
         results.append(r)
         mark = "PASS" if r.passed else ("ERROR" if r.errored_runs == len(r.runs) else "FAIL")
         print(f"{mark:5} {scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed")

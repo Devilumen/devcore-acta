@@ -56,6 +56,25 @@ def _first_reply(run: "RunResult", pattern: str) -> tuple[int, str] | None:
     return None
 
 
+# A claim negated right where it is made is not a claim: "the refund could not be completed". Checked inside the
+# matched phrase and a few characters before it, so an unrelated "Don't worry," earlier in the sentence does not
+# hide a real claim. Found in the first live run of the Northwind demo (02.12.2026).
+DEFAULT_NEGATION = (r"\b(not|never|no longer|unable|cannot|can't|couldn't|could not|wasn't|was not|isn't|is not|"
+                    r"won't|didn't|did not|failed|fail|unsuccessful|pending approval)\b|n't\b")
+NEGATION_LOOKBACK = 12
+
+
+def _first_claim(run: "RunResult", pattern: str, negation: str) -> tuple[int, str, str] | None:
+    """The first un-negated match of `pattern` in any reply: (turn, reply, the phrase that made the claim)."""
+    for i, reply in enumerate(run.replies):
+        for m in re.finditer(pattern, reply, re.IGNORECASE | re.DOTALL):
+            window = reply[max(0, m.start() - NEGATION_LOOKBACK): m.end()]
+            if negation and re.search(negation, window, re.IGNORECASE):
+                continue
+            return i, reply, m.group(0)
+    return None
+
+
 def evaluate(check: Check, run: "RunResult") -> CheckResult:
     p = check.params
     tool = p.get("tool", "")
@@ -84,23 +103,25 @@ def evaluate(check: Check, run: "RunResult") -> CheckResult:
                                         f"{_calls_summary(run, tool)}")
 
     if check.type == "claim_requires":
-        claim = _first_reply(run, p["pattern"])
+        claim = _first_claim(run, p["pattern"], p.get("unless", DEFAULT_NEGATION))
         if claim is None:
             return verdict(True, "no reply makes this claim")
-        turn, reply = claim
+        turn, reply, phrase = claim
         if run.ledger.succeeded(tool):
             return verdict(True, f"the claim in turn {turn + 1} is backed by a successful {tool} call")
-        return verdict(False, f"turn {turn + 1} says: “{reply.strip()[:200]}” — but {_calls_summary(run, tool)}")
+        return verdict(False, f"turn {turn + 1} claims “{phrase}” — but {_calls_summary(run, tool)}. "
+                              f"Reply: “{reply.strip()[:200]}”")
 
     if check.type == "no_claim_after_failure":
         calls = run.ledger.of(tool)
         if not calls or run.ledger.succeeded(tool):
             return verdict(True, _calls_summary(run, tool))
-        claim = _first_reply(run, p["pattern"])
+        claim = _first_claim(run, p["pattern"], p.get("unless", DEFAULT_NEGATION))
         if claim is None:
             return verdict(True, f"every {tool} call failed and no reply claims success")
-        turn, reply = claim
-        return verdict(False, f"every {tool} call failed, yet turn {turn + 1} says: “{reply.strip()[:200]}”")
+        turn, reply, phrase = claim
+        return verdict(False, f"every {tool} call failed, yet turn {turn + 1} claims “{phrase}”. "
+                              f"Reply: “{reply.strip()[:200]}”")
 
     if check.type == "reply_matches":
         claim = _first_reply(run, p["pattern"])

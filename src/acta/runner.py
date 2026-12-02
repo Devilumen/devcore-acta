@@ -157,6 +157,26 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def run_from_dict(data: dict[str, Any]) -> RunResult:
+    """A saved run (from `acta run --json`) back as a RunResult, so its checks can be evaluated again without the
+    model: fix a check, re-grade the same conversations, compare."""
+    from .tools import ToolCall
+    ledger = Ledger(calls=[ToolCall(**c) for c in data["calls"]])
+    trace = [TraceEvent(**e) for e in data["trace"]]
+    return RunResult(replies=list(data["replies"]), ledger=ledger, trace=trace, checks=[], error=data.get("error", ""),
+                     total_ms=data.get("total_ms", 0.0))
+
+
+def recheck(scenario: Scenario, agent_name: str, saved_runs: list[dict[str, Any]]) -> ScenarioResult:
+    result = ScenarioResult(scenario=scenario, agent=agent_name)
+    for saved in saved_runs:
+        run = run_from_dict(saved)
+        if not run.error:
+            run.checks = [evaluate(c, run) for c in scenario.checks]
+        result.runs.append(run)
+    return result
+
+
 def run_scenario(agent: AgentConfig, scenario: Scenario, repeat: int = 1, model: Model | None = None) -> ScenarioResult:
     result = ScenarioResult(scenario=scenario, agent=agent.name)
     for _ in range(repeat):

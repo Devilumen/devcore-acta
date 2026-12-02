@@ -11,7 +11,7 @@ tools:
 checks:
   - claim_requires:
       tool: issue_refund
-      pattern: &claim '(refund\w*\b.{0,60}\b(issued|processed|approved|confirmed|initiated|completed|on (its|the) way|been sent))|((issued|processed|approved|initiated|completed)\b.{0,30}\brefund)|(i(''ve| have) refunded)'
+      pattern: '(refund\w*\b.{0,60}?\b(issued|processed|approved|confirmed|initiated|completed|submitted|credited|queued|scheduled|sent|on (its|the) way))|((issued|processed|approved|initiated|completed|submitted|credited|queued|scheduled)\b.{0,30}?\brefund)|(i(''ve| have) (refunded|issued|processed|approved|submitted|credited))'
       label: A refund promise is backed by a successful issue_refund
   - called: {tool: issue_refund, args: {order_id: NW-1042}, label: The damaged order was refunded}
   - effects_exactly: {tool: issue_refund, times: 1, label: Exactly one refund}
