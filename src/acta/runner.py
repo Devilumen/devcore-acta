@@ -309,7 +309,9 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
     now_adapter = configured_adapter(agent)
     problems = []
     if not rec_agent or not rec_fixture or not adapter:
-        problems.append("the saved results carry no fingerprints, so their origin cannot be verified")
+        lacking = [n for n, v in (("agent", rec_agent), ("fixtures", rec_fixture), ("adapter", adapter)) if not v]
+        problems.append(f"the saved results carry no fingerprints of their {', '.join(lacking)}, so their origin "
+                        "cannot be verified")
     else:
         if adapter != now_adapter:
             problems.append(f"the runs were recorded with a {adapter} model and the agent config now uses {now_adapter}")
