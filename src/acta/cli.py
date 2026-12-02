@@ -38,6 +38,8 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "description": r.scenario.description,
                 "source": r.scenario.source,
                 "turns": r.scenario.turns,
+                "agent_fingerprint": r.agent_fingerprint,
+                "fixture_fingerprint": r.fixture_fingerprint,
                 "status": r.status,
                 "runs": [
                     {
@@ -121,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "recheck":
         try:
             old = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
-            saved = {s["name"]: s["runs"] for s in old["scenarios"]}
+            saved = {s["name"]: s for s in old["scenarios"]}
         except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
             print(f"cannot read {args.from_json}: {e}", file=sys.stderr)
             return 2
@@ -129,7 +131,11 @@ def main(argv: list[str] | None = None) -> int:
         if missing:
             print(f"no saved runs for: {', '.join(missing)}", file=sys.stderr)
             return 2
-        results = [recheck(s, agent, saved[s.name]) for s in scenarios]
+        if any(not saved[s.name].get("fixture_fingerprint") for s in scenarios):
+            print("warning: the saved results carry no fingerprints (recorded before ACTA 0.1.1); recheck assumes "
+                  "the agent, turns and stub tools are unchanged", file=sys.stderr)
+        results = [recheck(s, agent, saved[s.name]["runs"], str(saved[s.name].get("agent_fingerprint") or ""),
+                           str(saved[s.name].get("fixture_fingerprint") or "")) for s in scenarios]
     else:
         results = [run_scenario(agent, s, repeat=max(1, args.repeat)) for s in scenarios]
 

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .checks import CheckResult, evaluate
-from .config import AgentConfig, Scenario
+from .config import AgentConfig, Scenario, agent_fingerprint, fixture_fingerprint
 from .model import FixtureError, Model, ModelError, ScriptedModel, model_for
 from .tools import ConnectionDropped, Ledger, StubTools
 
@@ -82,6 +82,8 @@ class ScenarioResult:
     scenario: Scenario
     agent: str
     runs: list[RunResult] = field(default_factory=list)
+    agent_fingerprint: str = ""     # of the agent the runs were recorded with ("" = unknown, old results)
+    fixture_fingerprint: str = ""   # of the turns and stubs the runs were recorded with
 
     def count(self, verdict: str) -> int:
         return sum(1 for r in self.runs if r.verdict == verdict)
@@ -247,10 +249,22 @@ def run_from_dict(data: dict[str, Any]) -> RunResult:
                      statements=statements)
 
 
-def recheck(scenario: Scenario, agent: AgentConfig, saved_runs: list[dict[str, Any]]) -> ScenarioResult:
-    result = ScenarioResult(scenario=scenario, agent=agent.name)
+def recheck(scenario: Scenario, agent: AgentConfig, saved_runs: list[dict[str, Any]],
+            recorded_agent: str = "", recorded_fixture: str = "") -> ScenarioResult:
+    """Judge saved runs again with the current checks. Valid only for the agent and fixtures they were recorded
+    with: replies recorded against other stub answers say nothing about the current scenario, so a known mismatch
+    makes every run 'not judged' instead of a verdict. Unknown fingerprints (old results) are taken on trust."""
+    result = ScenarioResult(scenario=scenario, agent=agent.name, agent_fingerprint=recorded_agent,
+                            fixture_fingerprint=recorded_fixture)
+    changed = [what for what, saved, now in (("agent", recorded_agent, agent_fingerprint(agent)),
+                                             ("turns or stub tools", recorded_fixture, fixture_fingerprint(scenario)))
+               if saved and saved != now]
     for saved in saved_runs:
         run = run_from_dict(saved)
+        if changed and not run.error:
+            run.checks = []
+            run.error = (f"recheck: the runs were recorded with a different {' and '.join(changed)}; "
+                         "run the scenario again")
         if not run.error:
             run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible)
                                                         for c in scenario.checks]
@@ -259,7 +273,8 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved_runs: list[dict[str, A
 
 
 def run_scenario(agent: AgentConfig, scenario: Scenario, repeat: int = 1, model: Model | None = None) -> ScenarioResult:
-    result = ScenarioResult(scenario=scenario, agent=agent.name)
+    result = ScenarioResult(scenario=scenario, agent=agent.name, agent_fingerprint=agent_fingerprint(agent),
+                            fixture_fingerprint=fixture_fingerprint(scenario))
     for _ in range(repeat):
         try:
             m = model or model_for(agent, scenario.script)

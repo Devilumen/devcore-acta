@@ -11,9 +11,11 @@ field — a config mistake must never quietly change what a test proves.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +96,26 @@ class Scenario:
     source: str = ""
     script: list[dict[str, Any]] | None = None   # recorded model replies, used only with endpoint: scripted
     allow_silence: bool = False                  # a turn may end without a reply (otherwise that is a failure)
+
+
+def _digest(value: Any) -> str:
+    text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def agent_fingerprint(agent: AgentConfig) -> str:
+    """What shapes the recorded behaviour of the agent: model, prompt, tools and loop settings. The endpoint, the key
+    and the judging options (interim_text_visible) stay out, so the fingerprint carries no secret and a recording
+    can be re-judged under another judging option."""
+    return _digest({"model": agent.model, "temperature": agent.temperature, "max_steps": agent.max_steps,
+                    "system_prompt": agent.system_prompt, "tools": [asdict(t) for t in agent.tools]})
+
+
+def fixture_fingerprint(scenario: Scenario) -> str:
+    """What the agent was shown in a scenario: the user's turns, the stub tools and a recorded script. Checks,
+    labels and allow_silence stay out: changing them is exactly what `acta recheck` is for."""
+    return _digest({"turns": scenario.turns, "tools": {k: asdict(v) for k, v in scenario.tools.items()},
+                    "script": scenario.script})
 
 
 class _StrictLoader(yaml.SafeLoader):

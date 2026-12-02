@@ -193,6 +193,24 @@ def _conversation(scenario: dict[str, Any], run: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _ledger(run: dict[str, Any]) -> str:
+    """Attempts, side effects and receipts per tool side by side: the number of calls is not the number of effects,
+    and an effect the agent never heard back about is not a receipt (Astra's review, scenario 03)."""
+    tools: dict[str, list[dict[str, Any]]] = {}
+    for c in run["calls"]:
+        tools.setdefault(c["tool"], []).append(c)
+    if not tools:
+        return '<div class="notrun">No tool was called.</div>'
+    rows = []
+    for name, calls in tools.items():
+        effects = sum(1 for c in calls if c.get("effect", c["status"] in ("ok", "dropped")))
+        receipts = sum(1 for c in calls if c["status"] == "ok" and c.get("seen", True))
+        rows.append(f'<tr><td>{escape(name)}</td><td class="num">{len(calls)}</td><td class="num">{effects}</td>'
+                    f'<td class="num">{receipts}</td></tr>')
+    return ('<table class="ledger"><tr><th>Tool</th><th>Attempts</th><th>Side effects</th>'
+            f'<th>Success answers the agent saw</th></tr>{"".join(rows)}</table>')
+
+
 def _waterfall(run: dict[str, Any]) -> str:
     total = max(float(run["total_ms"]), 1.0)
     rows = []
@@ -221,6 +239,7 @@ def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str
         mark = "✓" if c["passed"] else "✗"
         why = "" if c["passed"] else f'<div class="why">{escape(c["detail"])}</div>'
         out.append(f'<div class="{cls}"><b>{mark} {escape(c["label"])}</b>{why}</div>')
+    out.append("<h3>What actually happened</h3>" + _ledger(run))
     out.append("<h3>Conversation</h3>" + _conversation(scenario, run))
     out.append(f'<h3>Where the time went · {_ms(float(run["total_ms"]))}</h3>' + _waterfall(run))
     return f'<div class="run" id="run-{index}">{"".join(out)}</div>'

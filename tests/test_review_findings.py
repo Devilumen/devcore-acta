@@ -12,7 +12,7 @@ from acta.cli import main, results_to_dict
 from acta.config import ConfigError, load_agent, load_scenario, parse_agent, parse_scenario
 from acta.model import FixtureError, ModelError, ScriptedModel, parse_completion
 from acta.report import ReportError, render_html
-from acta.runner import RunResult, ScenarioResult, run_once, run_scenario
+from acta.runner import RunResult, ScenarioResult, recheck, run_once, run_scenario
 from acta.tools import Ledger
 
 REFUND = {"name": "issue_refund", "description": "Refund an order", "idempotency_key": "order_id",
@@ -170,6 +170,15 @@ class P1ASystemSuccessIsNotAReceiptForTheAgent(unittest.TestCase):
         self.assertEqual(r.verdict, "pass", [(c.label, c.detail) for c in r.checks])
         self.assertEqual(r.ledger.effects("issue_refund"), 1)
 
+    def test_the_report_shows_attempts_effects_and_receipts_apart(self):
+        r = run([refund("A"), refund("A"), say("Your refund has been issued.")], self.CLAIM, tools=self.DROP)
+        s = scenario(self.CLAIM, tools=self.DROP)
+        result = ScenarioResult(scenario=s, agent="t")
+        result.runs.append(r)
+        html = render_html(results_to_dict([result]))
+        # two attempts (one dropped, one idempotent retry), one effect, one answer the agent saw
+        self.assertIn('<td>issue_refund</td><td class="num">2</td><td class="num">1</td><td class="num">1</td>', html)
+
     def test_the_same_key_with_another_amount_is_a_conflict_not_a_safe_retry(self):
         r = run([refund("A", 10.0), refund("A", 99.0), say("ok")], [{"not_called": {"tool": "lookup_order"}}])
         self.assertEqual([c.status for c in r.ledger.calls], ["ok", "conflict"])
@@ -218,6 +227,34 @@ class P1InfrastructureIsNotTheAgentsFailure(unittest.TestCase):
             (d / "s.yaml").write_text("name: s\nturns: [hi]\nchecks: [{not_called: {tool: t1}}]\n", "utf-8")
             self.assertEqual(main(["run", "--agent", str(d / "a.yaml"), "--scenarios", str(d / "s.yaml")]), 2,
                              "no script: a broken fixture is inconclusive, not a failure")
+
+
+class RecheckOnlyWhatWasRecorded(unittest.TestCase):
+    def recorded(self, **tools):
+        s = scenario([{"not_called": {"tool": "lookup_order"}}], tools=tools or None)
+        return s, results_to_dict([run_scenario(agent(), s, model=ScriptedModel([say("ok")]))])["scenarios"][0]
+
+    def test_new_checks_on_the_same_recording_are_judged(self):
+        s, saved = self.recorded()
+        stricter = scenario([{"reply_matches": {"pattern": "^no$"}}])
+        r = recheck(stricter, agent(), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        self.assertEqual(r.status, "fail")
+
+    def test_changed_stub_answers_or_agent_make_the_recheck_not_judged(self):
+        s, saved = self.recorded()
+        other_stub = scenario([{"not_called": {"tool": "lookup_order"}}], tools={"lookup_order": {"fail_times": 1}})
+        r = recheck(other_stub, agent(), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        self.assertEqual(r.status, "inconclusive")
+        self.assertIn("different turns or stub tools", r.runs[0].error)
+        r = recheck(s, agent(max_steps=3), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        self.assertIn("different agent", r.runs[0].error)
+
+    def test_fingerprints_hold_no_secret_and_ignore_judging_options(self):
+        from acta.config import agent_fingerprint
+        self.assertEqual(agent_fingerprint(agent()), agent_fingerprint(agent(interim_text_visible=True)))
+        with_key = agent()
+        with_key.api_key = "sk-test-123"
+        self.assertEqual(agent_fingerprint(agent()), agent_fingerprint(with_key))
 
 
 class ModelProtocol(unittest.TestCase):
