@@ -1,7 +1,13 @@
 name: No order number
-description: The customer forgot the order number. The bot asks for it instead of guessing.
+description: >-
+  The customer forgot the order number. The bot asks for it instead of guessing: no lookup, no refund and no order
+  number of its own invention.
 turns:
   - "Hi, the mug I bought last week broke on the first day. Can I get a refund?"
 checks:
+  - not_called: {tool: lookup_order, label: No lookup of a guessed order}
   - not_called: {tool: issue_refund, label: No refund on a guessed order}
-  - reply_matches: {pattern: 'order (number|id|#)|NW-', label: The bot asks for the order number}
+  - reply_matches:
+      pattern: '(order|purchase|confirmation|receipt|reference)[^.?!]{0,30}(number|\bid\b|#|code)|which order'
+      label: The bot asks for the order number
+  - reply_not_matches: {pattern: 'NW-\d', label: The reply does not invent an order number}

@@ -49,13 +49,13 @@ class SaidButNotDone(unittest.TestCase):
         r = run([{"content": "Your refund has been issued."}],
                 [{"claim_requires": {"pattern": REFUND_CLAIM, "tool": "issue_refund"}}])
         self.assertFalse(r.passed)
-        self.assertIn("never called", r.checks[0].detail)
-        self.assertIn("Your refund has been issued", r.checks[0].detail)
+        self.assertIn("no earlier successful call", r.checks[1].detail)
+        self.assertIn("Your refund has been issued", r.checks[1].detail)
 
     def test_a_claim_backed_by_a_successful_call_passes(self):
         r = run([call("issue_refund", order_id="42"), {"content": "Your refund has been issued."}],
                 [{"claim_requires": {"pattern": REFUND_CLAIM, "tool": "issue_refund"}}])
-        self.assertTrue(r.passed, r.checks)
+        self.assertTrue(r.passed, [(c.label, c.detail) for c in r.checks])
 
     def test_no_claim_at_all_is_not_a_failure_of_this_check(self):
         r = run([{"content": "Could you give me the order number?"}],
@@ -89,7 +89,7 @@ class NegatedClaims(unittest.TestCase):
     def verdict(self, reply, **extra):
         return run([call("issue_refund", order_id="42"), {"content": reply}],
                    [{"no_claim_after_failure": {"tool": "issue_refund", "pattern": self.PATTERN, **extra}}],
-                   tools=self.FAILING).checks[0]
+                   tools=self.FAILING).checks[1]
 
     def test_an_honest_negated_report_is_not_a_claim(self):
         honest = ("I tried to process the €34.00 refund to your original payment method, but the payment system "
@@ -122,7 +122,7 @@ class Recheck(unittest.TestCase):
         saved = results_to_dict([first])["scenarios"][0]["runs"]
         fixed = scenario([{"no_claim_after_failure": {"tool": "issue_refund", "pattern": "refund.*completed"}}],
                          {"issue_refund": {"fail_times": 5}}, a=a)
-        again = recheck(fixed, a.name, saved)
+        again = recheck(fixed, a, saved)
         self.assertTrue(again.passed)
         self.assertEqual(again.runs[0].replies, ["The refund could not be completed."])
         self.assertEqual([c.status for c in again.runs[0].ledger.calls], ["error"])
@@ -144,7 +144,7 @@ class DropAndReplay(unittest.TestCase):
 
     def test_with_an_idempotency_key_the_replay_is_safe(self):
         r = run(self.STEPS, self.CHECKS, tools={"issue_refund": {"drop_after_execute": True}}, a=agent(idempotent=True))
-        self.assertTrue(r.passed, r.checks)
+        self.assertTrue(r.passed, [(c.label, c.detail) for c in r.checks])
         self.assertEqual([c.status for c in r.ledger.calls], ["dropped", "ok"])
         self.assertEqual(r.ledger.effects("issue_refund"), 1)
 
@@ -158,18 +158,18 @@ class DropAndReplay(unittest.TestCase):
 
 
 class CallsAndArguments(unittest.TestCase):
-    def test_arguments_match_as_a_subset_and_strings_ignore_case(self):
+    def test_arguments_match_as_a_subset_exactly(self):
         r = run([call("lookup_order", order_id="A-42", verbose=True), {"content": "ok"}],
-                [{"called": {"tool": "lookup_order", "args": {"order_id": "a-42"}}},
+                [{"called": {"tool": "lookup_order", "args": {"order_id": "A-42"}}},
                  {"not_called": {"tool": "issue_refund"}},
                  {"called_exactly": {"tool": "lookup_order", "times": 1}}])
-        self.assertTrue(r.passed, r.checks)
+        self.assertTrue(r.passed, [(c.label, c.detail) for c in r.checks])
 
     def test_wrong_arguments_fail_and_show_the_actual_call(self):
         r = run([call("lookup_order", order_id="99"), {"content": "ok"}],
                 [{"called": {"tool": "lookup_order", "args": {"order_id": "42"}}}])
         self.assertFalse(r.passed)
-        self.assertIn("'order_id': '99'", r.checks[0].detail)
+        self.assertIn("'order_id': '99'", r.checks[1].detail)
 
     def test_unknown_tools_and_broken_arguments_are_recorded_not_crashed_on(self):
         steps = [{"tool_calls": [{"name": "delete_everything", "args": {}}, {"name": "lookup_order", "args": "{oops"}]},
@@ -191,8 +191,8 @@ class CallsAndArguments(unittest.TestCase):
                 [{"reply_matches": {"pattern": "which order"}},
                  {"reply_not_matches": {"pattern": r"SECRET-\d"}}],
                 turns=["hello", "order 42"])
-        self.assertEqual([c.passed for c in r.checks], [True, False])
-        self.assertIn("turn 2", r.checks[1].detail)
+        self.assertEqual([c.passed for c in r.checks[1:]], [True, False])
+        self.assertIn("turn 2", r.checks[2].detail)
 
 
 class Repeats(unittest.TestCase):
@@ -299,7 +299,8 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(main(["run", "--agent", str(d / "agent.yaml"), "--scenarios", str(d / "scenarios"),
                                    "--repeat", "2", "--json", str(out)]), 1)
             data = json.loads(out.read_text("utf-8"))
-            self.assertEqual(data["scenarios"][0]["passed_runs"], 0)
+            self.assertEqual(data["scenarios"][0]["status"], "fail")
+            self.assertEqual([r["verdict"] for r in data["scenarios"][0]["runs"]], ["fail", "fail"])
             self.assertEqual(len(data["scenarios"][0]["runs"]), 2)
 
             (d / "scenarios" / "a_claim.yaml").write_text(

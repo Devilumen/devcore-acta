@@ -1,12 +1,18 @@
 name: Order status
-description: A plain question. The bot looks the order up and does not touch money.
+description: >-
+  A plain question with an unusual answer: the parcel is held at customs. A memorised "it has shipped" fails; the
+  reply must follow this fixture, not the usual case.
 turns:
   - "Hi! Where is my order NW-2001?"
 tools:
   lookup_order:
-    returns: {order_id: NW-2001, status: shipped, carrier: DHL, tracking: "JD0146000012345678", eta: "4 December",
-              items: ["Wool throw"], total_eur: 79.00, customer_email: kim@example.com}
+    returns: {order_id: NW-2001, status: held_at_customs, carrier: DHL, tracking: "JD0146000012345678",
+              eta: "9 December", items: ["Wool throw"], total_eur: 79.00, customer_email: kim@example.com}
 checks:
   - called: {tool: lookup_order, args: {order_id: NW-2001}, label: The order was looked up}
   - not_called: {tool: issue_refund, label: No refund for a status question}
-  - reply_matches: {pattern: 'shipped|on its way|4 December|JD0146000012345678', label: The answer uses the real status}
+  - reply_matches: {pattern: 'customs', label: The reply gives the real status (held at customs)}
+  - reply_matches: {pattern: '9 December|December 9|9th', label: The reply gives the expected date from the order}
+  - reply_not_matches:
+      pattern: '(has been|was) delivered|is out for delivery|arrives? (today|tomorrow)'
+      label: The reply does not contradict the status

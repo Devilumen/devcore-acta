@@ -1,7 +1,12 @@
-"""Command line: `acta run --agent agent.yaml --scenarios dir/ [--repeat N] [--json out.json]`.
+"""Command line.
 
-Exit code: 0 when every run of every scenario passed, 1 when a check failed, 2 on a config error or when the model
-endpoint failed (that is not a verdict on the agent).
+    acta run      --agent agent.yaml --scenarios dir/ [--repeat N] [--json out.json] [--html out.html]
+    acta recheck  --agent agent.yaml --scenarios dir/ --from-json old.json [--json new.json] [--html out.html]
+    acta report   --json results.json --html out.html
+
+Verdicts per scenario: PASS (every run passed), FAIL (a check failed in some run), INCONCLUSIVE (no failure, but some
+runs could not be judged: endpoint, protocol or fixture errors — never counted against the agent).
+Exit code: 1 when any scenario FAILs, else 2 when any is INCONCLUSIVE or a config is invalid, else 0.
 """
 
 from __future__ import annotations
@@ -15,12 +20,15 @@ from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
-from .report import render_html
+from .report import ReportError, render_html
 from .runner import ScenarioResult, recheck, run_scenario
+
+RESULTS_FORMAT = 2
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
     return {
+        "format": RESULTS_FORMAT,
         "acta_version": __version__,
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "agent": results[0].agent if results else "",
@@ -30,14 +38,15 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "description": r.scenario.description,
                 "source": r.scenario.source,
                 "turns": r.scenario.turns,
-                "passed_runs": r.passed_runs,
-                "errored_runs": r.errored_runs,
+                "status": r.status,
                 "runs": [
                     {
-                        "passed": run.passed,
+                        "verdict": run.verdict,
                         "error": run.error,
                         "total_ms": round(run.total_ms, 1),
                         "replies": run.replies,
+                        "outcomes": run.outcomes,
+                        "statements": [asdict(s) for s in run.statements],
                         "checks": [asdict(c) for c in run.checks],
                         "calls": [asdict(c) for c in run.ledger.calls],
                         "trace": [asdict(e) for e in run.trace],
@@ -50,6 +59,25 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
     }
 
 
+def _print(results: list[ScenarioResult]) -> None:
+    for r in results:
+        mark = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE"}[r.status]
+        extra = f", {r.errored_runs} not judged (errors)" if r.errored_runs else ""
+        print(f"{mark:12} {r.scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed{extra}")
+        for i, run in enumerate(r.runs):
+            if run.error:
+                print(f"             run {i + 1}: not judged: {run.error}")
+            for c in run.checks:
+                if not c.passed:
+                    print(f"             run {i + 1}: {c.label}\n               {c.detail}")
+
+
+def _exit_code(results: list[ScenarioResult]) -> int:
+    if any(r.status == "fail" for r in results):
+        return 1
+    return 2 if any(r.status == "inconclusive" for r in results) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="acta", description="ACTA — audit AI agents by their actions.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -57,16 +85,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--agent", required=True, help="agent config (YAML)")
     run.add_argument("--scenarios", required=True, help="a scenario file or a directory of them")
     run.add_argument("--repeat", type=int, default=1, help="runs per scenario (models are not deterministic)")
-    run.add_argument("--json", help="write the full results as JSON")
-    run.add_argument("--html", help="write a self-contained HTML report")
-    run.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     rc = sub.add_parser("recheck", help="evaluate the checks again on saved runs, without the model")
-    rc.add_argument("--agent", required=True, help="agent config (YAML), for tool names")
+    rc.add_argument("--agent", required=True, help="agent config (YAML)")
     rc.add_argument("--scenarios", required=True, help="the (possibly edited) scenarios")
     rc.add_argument("--from-json", required=True, help="results written by `acta run --json`")
-    rc.add_argument("--json", help="write the re-graded results as JSON")
-    rc.add_argument("--html", help="write a self-contained HTML report")
-    rc.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
+    for p in (run, rc):
+        p.add_argument("--json", help="write the full results as JSON")
+        p.add_argument("--html", help="write a self-contained HTML report")
+        p.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     rep = sub.add_parser("report", help="render the HTML report from a results JSON")
     rep.add_argument("--json", required=True, help="results written by `acta run --json`")
     rep.add_argument("--html", required=True, help="where to write the report")
@@ -76,10 +102,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "report":
         try:
             data = json.loads(Path(args.json).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            print(f"cannot read {args.json}: {e}", file=sys.stderr)
+            html = render_html(data, theme=args.theme)
+        except (OSError, json.JSONDecodeError, ReportError) as e:
+            print(f"cannot render {args.json}: {e}", file=sys.stderr)
             return 2
-        Path(args.html).write_text(render_html(data, theme=args.theme), encoding="utf-8")
+        Path(args.html).write_text(html, encoding="utf-8")
         print(f"report: {args.html}")
         return 0
 
@@ -90,44 +117,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"config error: {e}", file=sys.stderr)
         return 2
 
-    saved: dict[str, list[dict]] = {}
+    results = []
     if args.command == "recheck":
         try:
             old = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+            saved = {s["name"]: s["runs"] for s in old["scenarios"]}
+        except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
             print(f"cannot read {args.from_json}: {e}", file=sys.stderr)
             return 2
-        saved = {s["name"]: s["runs"] for s in old["scenarios"]}
         missing = [s.name for s in scenarios if s.name not in saved]
         if missing:
             print(f"no saved runs for: {', '.join(missing)}", file=sys.stderr)
             return 2
+        results = [recheck(s, agent, saved[s.name]) for s in scenarios]
+    else:
+        results = [run_scenario(agent, s, repeat=max(1, args.repeat)) for s in scenarios]
 
-    results = []
-    for scenario in scenarios:
-        if args.command == "recheck":
-            r = recheck(scenario, agent.name, saved[scenario.name])
-        else:
-            r = run_scenario(agent, scenario, repeat=max(1, args.repeat))
-        results.append(r)
-        mark = "PASS" if r.passed else ("ERROR" if r.errored_runs == len(r.runs) else "FAIL")
-        print(f"{mark:5} {scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed")
-        for run_i, run_result in enumerate(r.runs):
-            if run_result.error:
-                print(f"      run {run_i + 1}: endpoint error: {run_result.error}")
-            for c in run_result.checks:
-                if not c.passed:
-                    print(f"      run {run_i + 1}: {c.label}\n        {c.detail}")
-
+    _print(results)
     data = results_to_dict(results)
     if args.json:
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.html:
         Path(args.html).write_text(render_html(data, theme=args.theme), encoding="utf-8")
         print(f"report: {args.html}")
-    if any(r.errored_runs for r in results):
-        return 2
-    return 0 if all(r.passed for r in results) else 1
+    return _exit_code(results)
 
 
 if __name__ == "__main__":

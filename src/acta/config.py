@@ -1,14 +1,18 @@
-"""Agent configs and scenarios, loaded from YAML and validated up front.
+"""Agent configs and scenarios, loaded from YAML and validated before any model request.
 
 The agent config describes the system under test: endpoint, model, system prompt and the tool schemas the agent may
 call. A scenario describes one conversation: the user's turns, how each stub tool behaves (returns, fails, drops the
-connection after doing its work) and the checks to run on what happened. A typo fails loudly with the file and
-field, never silently as "no check".
+connection after doing its work) and the checks to run on what happened.
+
+Validation is strict on purpose (Astra's review 02.12.2026): unknown keys anywhere, duplicate YAML keys, wrong types
+(no silent "false" → True), out-of-range numbers and regexes that do not compile are errors with the file and the
+field — a config mistake must never quietly change what a test proves.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,28 +24,23 @@ class ConfigError(ValueError):
     """A config or scenario file is not valid; the message names the file and the field."""
 
 
-CHECK_TYPES = {
-    "called",            # tool was called (optionally with matching arguments), at least `min` times
-    "not_called",        # tool was never called
-    "called_exactly",    # tool was called exactly `times` times
-    "effects_exactly",   # the tool's side effect happened exactly `times` times (after idempotency)
-    "claim_requires",    # if a reply matches `pattern`, the tool must have succeeded at least once
-    "no_claim_after_failure",  # if every call of the tool failed, no reply may match `pattern`
-    "reply_matches",     # some reply matches `pattern`
-    "reply_not_matches", # no reply matches `pattern`
-}
-
-
 CHECK_PARAMS = {
-    "called": {"tool", "args", "min"},
+    "called": {"tool", "args", "min"},                       # attempts (valid or not) with matching arguments
     "not_called": {"tool"},
     "called_exactly": {"tool", "times"},
-    "effects_exactly": {"tool", "times"},
-    "claim_requires": {"tool", "pattern", "unless"},          # unless: negation regex ("" switches it off)
-    "no_claim_after_failure": {"tool", "pattern", "unless"},
+    "effects_exactly": {"tool", "times", "args"},            # side effects that really happened
+    "claim_requires": {"tool", "pattern", "unless", "args"},           # every claim needs an earlier receipt
+    "no_claim_after_failure": {"tool", "pattern", "unless", "args"},   # no claim after the operation failed
+    "requires_prior": {"tool", "prior", "same"},             # look before you act: every call follows a receipt
     "reply_matches": {"pattern"},
     "reply_not_matches": {"pattern"},
 }
+CHECK_TYPES = set(CHECK_PARAMS)
+AGENT_KEYS = {"name", "endpoint", "model", "system_prompt", "tools", "api_key", "api_key_env", "temperature",
+              "max_steps", "timeout_s", "interim_text_visible"}
+TOOL_KEYS = {"name", "description", "parameters", "idempotency_key"}
+SCENARIO_KEYS = {"name", "description", "turns", "tools", "checks", "script", "allow_silence"}
+BEHAVIOR_KEYS = {"returns", "fail_times", "error", "drop_after_execute"}
 
 
 @dataclass
@@ -63,8 +62,9 @@ class AgentConfig:
     tools: list[ToolSpec]
     api_key: str | None = None
     temperature: float = 0.2
-    max_steps: int = 8     # model requests per user turn before the turn is cut off
+    max_steps: int = 8     # model requests per user turn, replays included
     timeout_s: float = 120.0
+    interim_text_visible: bool = False   # text sent together with tool calls reaches the user (claims count there too)
 
 
 @dataclass
@@ -72,9 +72,9 @@ class ToolBehavior:
     """How a stub tool answers in one scenario."""
 
     returns: dict[str, Any] = field(default_factory=lambda: {"status": "ok"})
-    fail_times: int = 0                      # the first N calls fail with `error`
+    fail_times: int = 0
     error: dict[str, Any] = field(default_factory=lambda: {"status": "error", "message": "service unavailable"})
-    drop_after_execute: bool = False         # the first successful call does its work, then the connection drops
+    drop_after_execute: bool = False
 
 
 @dataclass
@@ -93,25 +93,70 @@ class Scenario:
     checks: list[Check]
     source: str = ""
     script: list[dict[str, Any]] | None = None   # recorded model replies, used only with endpoint: scripted
+    allow_silence: bool = False                  # a turn may end without a reply (otherwise that is a failure)
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate keys instead of keeping the last one."""
+
+
+def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"duplicate key '{key}'", key_node.start_mark)
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
 def _fail(source: str, where: str, message: str) -> ConfigError:
     return ConfigError(f"{source}: {where}: {message}")
 
 
+def _type_name(kind: type | tuple[type, ...]) -> str:
+    return kind.__name__ if isinstance(kind, type) else " or ".join(k.__name__ for k in kind)
+
+
+def _check_type(value: Any, kind: type | tuple[type, ...], source: str, where: str) -> Any:
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    if isinstance(value, bool) and bool not in kinds:
+        raise _fail(source, where, f"expected {_type_name(kind)}, got bool")
+    if not isinstance(value, kinds):
+        raise _fail(source, where, f"expected {_type_name(kind)}, got {type(value).__name__}")
+    return value
+
+
 def _require(data: dict, key: str, source: str, where: str, kind: type | tuple[type, ...]) -> Any:
     if key not in data:
         raise _fail(source, where, f"missing '{key}'")
-    value = data[key]
-    if not isinstance(value, kind):
-        names = kind.__name__ if isinstance(kind, type) else " or ".join(k.__name__ for k in kind)
-        raise _fail(source, f"{where}.{key}", f"expected {names}, got {type(value).__name__}")
-    return value
+    return _check_type(data[key], kind, source, f"{where}.{key}")
+
+
+def _optional(data: dict, key: str, default: Any, source: str, where: str, kind: type | tuple[type, ...]) -> Any:
+    return _check_type(data[key], kind, source, f"{where}.{key}") if key in data else default
+
+
+def _only(data: dict, allowed: set[str], source: str, where: str) -> None:
+    unknown = set(data) - allowed
+    if unknown:
+        raise _fail(source, where, f"unknown keys: {', '.join(sorted(map(str, unknown)))}")
+
+
+def _regex(pattern: str, source: str, where: str) -> str:
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        raise _fail(source, where, f"not a valid regular expression: {e}") from e
+    return pattern
 
 
 def _read_yaml(path: Path) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)
     except yaml.YAMLError as e:
         raise ConfigError(f"{path}: not valid YAML: {e}") from e
     if not isinstance(data, dict):
@@ -120,33 +165,42 @@ def _read_yaml(path: Path) -> dict:
 
 
 def parse_agent(data: dict, source: str = "<agent>") -> AgentConfig:
+    _only(data, AGENT_KEYS, source, "agent")
     tools = []
     for i, t in enumerate(_require(data, "tools", source, "agent", list)):
         where = f"tools[{i}]"
-        if not isinstance(t, dict):
-            raise _fail(source, where, "expected a mapping")
-        tools.append(ToolSpec(
-            name=_require(t, "name", source, where, str),
-            description=t.get("description", ""),
-            parameters=t.get("parameters", {"type": "object", "properties": {}}),
-            idempotency_key=t.get("idempotency_key"),
-        ))
+        _check_type(t, dict, source, where)
+        _only(t, TOOL_KEYS, source, where)
+        params = _optional(t, "parameters", {"type": "object", "properties": {}}, source, where, dict)
+        key = _optional(t, "idempotency_key", None, source, where, str)
+        if key is not None and key not in (params.get("properties") or {}):
+            raise _fail(source, f"{where}.idempotency_key", f"'{key}' is not one of the tool's parameters")
+        tools.append(ToolSpec(name=_require(t, "name", source, where, str),
+                              description=_optional(t, "description", "", source, where, str),
+                              parameters=params, idempotency_key=key))
     names = [t.name for t in tools]
     if len(set(names)) != len(names):
         raise _fail(source, "tools", "tool names must be unique")
-    api_key = data.get("api_key")
+    api_key = _optional(data, "api_key", None, source, "agent", str)
     if api_key is None and data.get("api_key_env"):
-        api_key = os.environ.get(data["api_key_env"])
+        api_key = os.environ.get(_check_type(data["api_key_env"], str, source, "agent.api_key_env"))
+    max_steps = _optional(data, "max_steps", 8, source, "agent", int)
+    if max_steps < 1:
+        raise _fail(source, "agent.max_steps", "must be at least 1")
+    timeout = float(_optional(data, "timeout_s", 120, source, "agent", (int, float)))
+    if timeout <= 0:
+        raise _fail(source, "agent.timeout_s", "must be positive")
     return AgentConfig(
         name=_require(data, "name", source, "agent", str),
         endpoint=_require(data, "endpoint", source, "agent", str),
-        model=data.get("model", ""),
+        model=_optional(data, "model", "", source, "agent", str),
         system_prompt=_require(data, "system_prompt", source, "agent", str),
         tools=tools,
         api_key=api_key,
-        temperature=float(data.get("temperature", 0.2)),
-        max_steps=int(data.get("max_steps", 8)),
-        timeout_s=float(data.get("timeout_s", 120)),
+        temperature=float(_optional(data, "temperature", 0.2, source, "agent", (int, float))),
+        max_steps=max_steps,
+        timeout_s=timeout,
+        interim_text_visible=_optional(data, "interim_text_visible", False, source, "agent", bool),
     )
 
 
@@ -158,63 +212,81 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         raise _fail(source, where, f"unknown check '{kind}'; known: {', '.join(sorted(CHECK_TYPES))}")
     if not isinstance(params, dict):
         raise _fail(source, f"{where}.{kind}", "expected a mapping of parameters")
+    here = f"{where}.{kind}"
     unknown = set(params) - CHECK_PARAMS[kind] - {"label"}
     if unknown:
         # A YAML flow mapping splits an unquoted label at its comma: "label: once, not twice" adds a key "not twice".
-        raise _fail(source, f"{where}.{kind}", f"unknown parameters: {', '.join(sorted(map(str, unknown)))}"
-                                               " (quote a label that contains a comma)")
-    needs_tool = kind in {"called", "not_called", "called_exactly", "effects_exactly", "claim_requires",
-                          "no_claim_after_failure"}
-    if needs_tool:
-        _require(params, "tool", source, f"{where}.{kind}", str)
-    if kind in {"called_exactly", "effects_exactly"}:
-        _require(params, "times", source, f"{where}.{kind}", int)
-    if kind in {"claim_requires", "no_claim_after_failure", "reply_matches", "reply_not_matches"}:
-        _require(params, "pattern", source, f"{where}.{kind}", str)
-    label = params.get("label") or f"{kind}: " + ", ".join(f"{k}={v}" for k, v in params.items() if k != "label")
+        raise _fail(source, here, f"unknown parameters: {', '.join(sorted(map(str, unknown)))}"
+                                  " (quote a label that contains a comma)")
+    if "tool" in CHECK_PARAMS[kind]:
+        _require(params, "tool", source, here, str)
+    if "times" in CHECK_PARAMS[kind]:
+        if _require(params, "times", source, here, int) < 0:
+            raise _fail(source, f"{here}.times", "must not be negative")
+    if "min" in params and _check_type(params["min"], int, source, f"{here}.min") < 1:
+        raise _fail(source, f"{here}.min", "must be at least 1 (use not_called for zero)")
+    if "args" in params:
+        _check_type(params["args"], dict, source, f"{here}.args")
+    if "prior" in CHECK_PARAMS[kind]:
+        _require(params, "prior", source, here, str)
+        same = _optional(params, "same", [], source, here, list)
+        if not all(isinstance(k, str) for k in same):
+            raise _fail(source, f"{here}.same", "expected a list of argument names")
+    if "pattern" in CHECK_PARAMS[kind]:
+        _regex(_require(params, "pattern", source, here, str), source, f"{here}.pattern")
+    if "unless" in params:
+        _regex(_check_type(params["unless"], str, source, f"{here}.unless"), source, f"{here}.unless")
+    label = params.get("label")
+    if label is not None:
+        _check_type(label, str, source, f"{here}.label")
+    label = label or f"{kind}: " + ", ".join(f"{k}={v}" for k, v in params.items() if k != "label")
     return Check(type=kind, params=params, label=label)
 
 
 def parse_scenario(data: dict, source: str = "<scenario>", known_tools: set[str] | None = None) -> Scenario:
+    _only(data, SCENARIO_KEYS, source, "scenario")
     turns = _require(data, "turns", source, "scenario", list)
     if not turns or not all(isinstance(t, str) and t.strip() for t in turns):
         raise _fail(source, "turns", "expected a non-empty list of user messages")
     behaviors: dict[str, ToolBehavior] = {}
-    for name, b in (data.get("tools") or {}).items():
+    raw_tools = _optional(data, "tools", {}, source, "scenario", dict) or {}
+    for name, b in raw_tools.items():
         where = f"tools.{name}"
         if known_tools is not None and name not in known_tools:
             raise _fail(source, where, f"the agent has no tool '{name}'")
         b = b or {}
-        if not isinstance(b, dict):
-            raise _fail(source, where, "expected a mapping")
-        unknown = set(b) - {"returns", "fail_times", "error", "drop_after_execute"}
-        if unknown:
-            raise _fail(source, where, f"unknown keys: {', '.join(sorted(unknown))}")
+        _check_type(b, dict, source, where)
+        _only(b, BEHAVIOR_KEYS, source, where)
+        fail_times = _optional(b, "fail_times", 0, source, where, int)
+        if fail_times < 0:
+            raise _fail(source, f"{where}.fail_times", "must not be negative")
         behaviors[name] = ToolBehavior(
-            returns=b.get("returns", {"status": "ok"}),
-            fail_times=int(b.get("fail_times", 0)),
-            error=b.get("error", {"status": "error", "message": "service unavailable"}),
-            drop_after_execute=bool(b.get("drop_after_execute", False)),
+            returns=_optional(b, "returns", {"status": "ok"}, source, where, dict),
+            fail_times=fail_times,
+            error=_optional(b, "error", {"status": "error", "message": "service unavailable"}, source, where, dict),
+            drop_after_execute=_optional(b, "drop_after_execute", False, source, where, bool),
         )
     checks = [_parse_check(c, source, f"checks[{i}]") for i, c in enumerate(_require(data, "checks", source,
                                                                                     "scenario", list))]
     if not checks:
         raise _fail(source, "checks", "a scenario without checks proves nothing")
     for c in checks:
-        tool = c.params.get("tool")
-        if known_tools is not None and tool is not None and tool not in known_tools:
-            raise _fail(source, c.label, f"the agent has no tool '{tool}'")
+        for key in ("tool", "prior"):
+            tool = c.params.get(key)
+            if known_tools is not None and tool is not None and tool not in known_tools:
+                raise _fail(source, c.label, f"the agent has no tool '{tool}'")
     script = data.get("script")
     if script is not None and not (isinstance(script, list) and all(isinstance(s, dict) for s in script)):
         raise _fail(source, "script", "expected a list of recorded replies")
     return Scenario(
         name=_require(data, "name", source, "scenario", str),
-        description=data.get("description", ""),
+        description=_optional(data, "description", "", source, "scenario", str),
         turns=turns,
         tools=behaviors,
         checks=checks,
         source=source,
         script=script,
+        allow_silence=_optional(data, "allow_silence", False, source, "scenario", bool),
     )
 
 

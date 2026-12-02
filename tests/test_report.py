@@ -52,7 +52,7 @@ class Report(unittest.TestCase):
 
     def test_a_failed_check_shows_the_reply_and_the_calls_as_evidence(self):
         self.assertIn("Your refund has been issued.", self.html)
-        self.assertIn("issue_refund was never called", self.html)
+        self.assertIn("no earlier successful call", self.html)
         self.assertIn("side effect happened 2 time(s), expected 1", self.html)
         drop = self.html.split('id="s1"')[1].split('id="s2"')[0].split("<h3>Where")[0]
         order = re.findall(r'st-(\w+)">', drop)
@@ -78,13 +78,11 @@ class Report(unittest.TestCase):
 
     def test_an_endpoint_error_is_reported_as_error_not_fail(self):
         data = results_to_dict(self.results)
-        data["scenarios"][0]["runs"] = [dict(data["scenarios"][0]["runs"][0], error="HTTP 500", passed=False, checks=[])]
-        data["scenarios"][0]["errored_runs"] = 1
-        data["scenarios"][0]["passed_runs"] = 0
+        data["scenarios"][0]["runs"] = [dict(data["scenarios"][0]["runs"][0], error="HTTP 500", checks=[])]
         html = render_html(data)
         first = html.split('id="s0"')[1].split('id="s1"')[0]
-        self.assertIn('<span class="badge error">ERROR</span>', first)
-        self.assertIn("not a verdict on the agent", first)
+        self.assertIn('<span class="badge inconclusive">INCONCLUSIVE</span>', first)
+        self.assertIn("says nothing about the agent", first)
 
     def test_the_report_command_renders_the_same_page_from_the_saved_json(self):
         with tempfile.TemporaryDirectory() as d:

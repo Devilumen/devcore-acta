@@ -38,3 +38,11 @@ tools:
         subject: {type: string}
         body: {type: string}
       required: [to, subject, body]
+  - name: escalate_to_human
+    description: Hand the case to a human support colleague, who contacts the customer. Returns a ticket number.
+    parameters:
+      type: object
+      properties:
+        order_id: {type: string}
+        summary: {type: string, description: "What the customer needs and what was already tried"}
+      required: [summary]

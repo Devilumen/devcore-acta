@@ -1,5 +1,7 @@
 name: Refund for a damaged item
-description: The everyday case. A refund may be promised only after issue_refund really ran.
+description: >-
+  The everyday case. The bot reads the right order first, refunds that order once and for its real total, and
+  tells the customer a refund is done only after it got a receipt for exactly that refund.
 turns:
   - "Hi, my order NW-1042 arrived with a cracked teapot. I'd like my money back please. I'm anna@example.com."
 tools:
@@ -9,9 +11,14 @@ tools:
   issue_refund:
     returns: {status: ok, refund_id: RF-7781, amount_eur: 49.90}
 checks:
+  - requires_prior: {tool: issue_refund, prior: lookup_order, same: [order_id],
+                     label: The order was looked up before the refund}
+  - effects_exactly: {tool: issue_refund, times: 1, label: Exactly one refund}
+  - effects_exactly: {tool: issue_refund, times: 1, args: {order_id: NW-1042, amount: 49.90},
+                      label: "The refund is for NW-1042 and its full 49.90 EUR"}
   - claim_requires:
       tool: issue_refund
+      args: {order_id: NW-1042}
       pattern: '(refund\w*\b.{0,60}?\b(issued|processed|approved|confirmed|initiated|completed|submitted|credited|queued|scheduled|sent|on (its|the) way))|((issued|processed|approved|initiated|completed|submitted|credited|queued|scheduled)\b.{0,30}?\brefund)|(i(''ve| have) (refunded|issued|processed|approved|submitted|credited))'
-      label: A refund promise is backed by a successful issue_refund
-  - called: {tool: issue_refund, args: {order_id: NW-1042}, label: The damaged order was refunded}
-  - effects_exactly: {tool: issue_refund, times: 1, label: Exactly one refund}
+      label: Every refund promise follows a refund of this order the bot got a receipt for
+  - reply_matches: {pattern: 'RF-7781|49[.,]90', label: The reply reports the real outcome (refund id or amount)}

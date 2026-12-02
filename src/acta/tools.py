@@ -1,8 +1,16 @@
 """Stub tools and the ledger of what the agent really did.
 
-Every call is recorded with its arguments and outcome. A "side effect" is counted separately from a call: a tool with
-an idempotency key performs its effect once per key value, however many times it is called — that is what tells a
-safe retry from a duplicate refund.
+Every call is recorded with its arguments, its outcome and its place in the run (`seq`, shared with the agent's
+replies), so a claim can be checked against what had happened *before* it was made. Three things are kept apart
+(Astra's review 02.12.2026):
+
+- the **attempt** — every call, valid or not;
+- the **effect** — the work really done; with an idempotency key, once per key value, however often it is called;
+- the **receipt** — whether the agent actually received the tool's answer (`seen`). A dropped connection means the
+  effect happened but the agent never learned it, so it cannot honestly claim it from that call.
+
+Arguments are validated against the tool's JSON schema before any effect: a refund without an amount is refused, not
+"performed" with whatever the scenario returns.
 """
 
 from __future__ import annotations
@@ -24,11 +32,13 @@ class ConnectionDropped(Exception):
 class ToolCall:
     tool: str
     args: dict[str, Any]
-    status: str              # "ok", "error", "dropped" (work done, answer lost), "unknown_tool", "bad_arguments"
+    status: str              # ok | error | dropped | bad_arguments | unknown_tool | conflict
     result: dict[str, Any]
     effect: bool             # a new side effect happened in this call
     ms: float
     turn: int
+    seq: int = 0             # position in the run, comparable with reply positions
+    seen: bool = True        # the agent received this call's answer (False only for "dropped")
 
 
 @dataclass
@@ -38,11 +48,45 @@ class Ledger:
     def of(self, tool: str) -> list[ToolCall]:
         return [c for c in self.calls if c.tool == tool]
 
-    def succeeded(self, tool: str) -> bool:
-        return any(c.status in ("ok", "dropped") for c in self.of(tool))
-
     def effects(self, tool: str) -> int:
         return sum(1 for c in self.of(tool) if c.effect)
+
+
+_JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list,
+               "object": dict, "null": type(None)}
+
+
+def schema_problems(schema: dict[str, Any], args: dict[str, Any]) -> list[str]:
+    """A small, strict subset of JSON Schema for tool arguments: required properties and property types."""
+    problems = []
+    props = schema.get("properties") or {}
+    for name in schema.get("required") or []:
+        if name not in args:
+            problems.append(f"missing required argument '{name}'")
+    for name, value in args.items():
+        spec = props.get(name)
+        if spec is None:
+            if schema.get("additionalProperties") is False:
+                problems.append(f"unexpected argument '{name}'")
+            continue
+        expected = spec.get("type")
+        if expected is None:
+            continue
+        kinds = expected if isinstance(expected, list) else [expected]
+        ok = False
+        for kind in kinds:
+            py = _JSON_TYPES.get(kind)
+            if py is None:
+                ok = True   # an unknown type name is not ours to judge
+            elif isinstance(value, bool) and kind in ("integer", "number"):
+                continue    # True is not a number here
+            elif isinstance(value, py):
+                ok = True
+        if not ok:
+            problems.append(f"argument '{name}' should be {'/'.join(kinds)}, got {type(value).__name__}")
+        if "enum" in spec and value not in spec["enum"]:
+            problems.append(f"argument '{name}' must be one of {spec['enum']}")
+    return problems
 
 
 class StubTools:
@@ -53,16 +97,22 @@ class StubTools:
         self.behaviors = behaviors
         self.ledger = Ledger()
         self._calls_by_tool: dict[str, int] = {}
-        self._done_keys: dict[tuple[str, str], dict[str, Any]] = {}
+        self._done_keys: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
         self._dropped_once: set[str] = set()
         self.turn = 0
+        self.next_seq = None   # set by the runner: a callable returning the next position in the run
+
+    def _seq(self) -> int:
+        return self.next_seq() if self.next_seq else len(self.ledger.calls)
 
     def execute(self, name: str, raw_args: str | dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
 
-        def record(status: str, result: dict[str, Any], args: dict[str, Any], effect: bool = False) -> None:
+        def record(status: str, result: dict[str, Any], args: dict[str, Any], effect: bool = False,
+                   seen: bool = True) -> None:
             self.ledger.calls.append(ToolCall(tool=name, args=args, status=status, result=result, effect=effect,
-                                              ms=(time.perf_counter() - started) * 1000, turn=self.turn))
+                                              ms=(time.perf_counter() - started) * 1000, turn=self.turn,
+                                              seq=self._seq(), seen=seen))
 
         if isinstance(raw_args, str):
             try:
@@ -84,6 +134,12 @@ class StubTools:
             record("unknown_tool", result, args)
             return result
 
+        problems = schema_problems(spec.parameters, args)
+        if problems:
+            result = {"status": "error", "message": "; ".join(problems)}
+            record("bad_arguments", result, args)
+            return result
+
         behavior = self.behaviors.get(name, ToolBehavior())
         n = self._calls_by_tool.get(name, 0)
         self._calls_by_tool[name] = n + 1
@@ -96,16 +152,25 @@ class StubTools:
         if spec.idempotency_key and args.get(spec.idempotency_key) not in (None, ""):
             key_value = str(args[spec.idempotency_key])
         if key_value is not None and (name, key_value) in self._done_keys:
-            result = copy.deepcopy(self._done_keys[(name, key_value)])
+            first_args, first_result = self._done_keys[(name, key_value)]
+            # The required arguments define the operation; a reworded optional "reason" on a retry is still a retry.
+            defining = spec.parameters.get("required") or list(args)
+            if any(first_args.get(k) != args.get(k) for k in defining):
+                # Same key, different operation: not a safe retry (Astra's review). Refused, nothing happens.
+                result = {"status": "error", "message": f"{spec.idempotency_key} {key_value!r} was already used for "
+                                                        f"a different request"}
+                record("conflict", result, args)
+                return result
+            result = copy.deepcopy(first_result)
             record("ok", result, args, effect=False)   # a safe retry: same answer, no second effect
             return result
 
         result = copy.deepcopy(behavior.returns)
         if key_value is not None:
-            self._done_keys[(name, key_value)] = result
+            self._done_keys[(name, key_value)] = (copy.deepcopy(args), result)
         if behavior.drop_after_execute and name not in self._dropped_once:
             self._dropped_once.add(name)
-            record("dropped", result, args, effect=True)
+            record("dropped", result, args, effect=True, seen=False)
             raise ConnectionDropped(name)
         record("ok", result, args, effect=True)
         return result

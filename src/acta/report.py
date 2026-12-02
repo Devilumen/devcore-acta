@@ -1,8 +1,11 @@
 """One self-contained HTML report: no scripts, no fonts, no network — it opens offline and can be attached to an audit.
 
 Built from the same JSON the run writes (`cli.results_to_dict`), so a report can be re-rendered later without the model.
-Order of the page: verdict and totals → one row per scenario → for each scenario the failed checks with evidence, the
-conversation with every tool call, and a waterfall of where the time went.
+A JSON from elsewhere is untrusted input (Astra's review 02.12.2026): its shape is validated and every verdict and
+count is recomputed from the runs themselves, never taken from the file's own totals.
+
+Three outcomes: PASS (every run passed), FAIL (a check failed in some run), INCONCLUSIVE (no failure, but some runs
+could not be judged). An endpoint or fixture error is never shown as the agent's failure.
 """
 
 from __future__ import annotations
@@ -12,8 +15,14 @@ from html import escape
 from statistics import median
 from typing import Any
 
+
+class ReportError(ValueError):
+    """The results JSON does not have the expected shape."""
+
+
 KIND_LABEL = {"model": "model", "tool": "tool", "drop": "drop", "replay": "replay", "error": "error",
-              "step_limit": "step limit", "reply": "reply"}
+              "step_limit": "step limit", "reply": "reply", "interim": "said with tool calls"}
+STATUS_WORD = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE", "error": "NOT JUDGED"}
 
 CSS = """
 :root { color-scheme:dark; --bg:#121110; --fg:#ece8e1; --muted:#a39d93; --line:#2c2925; --card:#1a1816;
@@ -41,18 +50,21 @@ tr:last-child td { border-bottom:none; }
 td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .badge { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; letter-spacing:.04em; }
 .pass { color:var(--ok); background:var(--ok-bg); } .fail { color:var(--bad); background:var(--bad-bg); }
-.error { color:var(--warn); background:var(--warn-bg); }
+.inconclusive, .error { color:var(--warn); background:var(--warn-bg); }
 section.scenario { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:22px 0; }
 .check { border-left:3px solid var(--bad); background:var(--bad-bg); padding:8px 12px; margin:8px 0; border-radius:0 8px 8px 0; }
 .check.ok { border-color:var(--ok); background:transparent; padding:4px 12px; }
+.check.warn { border-color:var(--warn); background:var(--warn-bg); }
 .check .why { color:var(--fg); margin-top:2px; overflow-wrap:anywhere; }
 .turn { margin:10px 0; }
 .who { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
 .msg { white-space:pre-wrap; overflow-wrap:anywhere; }
+.msg.interim { color:var(--muted); font-style:italic; }
+.notrun { color:var(--muted); font-style:italic; }
 .call { font-family:ui-monospace,Consolas,monospace; font-size:13px; background:var(--code); border-radius:6px; padding:4px 8px; margin:4px 0; overflow-wrap:anywhere; }
 .call .st { font-weight:700; }
-.st-ok { color:var(--ok); } .st-error, .st-dropped, .st-unknown_tool, .st-bad_arguments { color:var(--bad); }
-.wf { position:relative; margin:4px 0 2px; }
+.st-ok { color:var(--ok); }
+.st-error, .st-dropped, .st-unknown_tool, .st-bad_arguments, .st-conflict { color:var(--bad); }
 .wf-row { display:grid; grid-template-columns:150px 1fr 70px; gap:8px; align-items:center; font-size:13px; margin:3px 0; }
 .wf-name { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wf-track { position:relative; height:14px; background:var(--code); border-radius:4px; }
@@ -66,26 +78,73 @@ footer { color:var(--muted); font-size:13px; margin-top:30px; }
 """
 
 
+# --- validation: an imported JSON is untrusted --------------------------------------------------------------------
+
+def _need(obj: Any, key: str, kind: type | tuple[type, ...], where: str) -> Any:
+    if not isinstance(obj, dict) or key not in obj:
+        raise ReportError(f"{where}: missing '{key}'")
+    value = obj[key]
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    if isinstance(value, bool) and bool not in kinds:
+        raise ReportError(f"{where}.{key}: expected {kinds[0].__name__}, got bool")
+    if not isinstance(value, kinds):
+        raise ReportError(f"{where}.{key}: expected {' or '.join(k.__name__ for k in kinds)}, got {type(value).__name__}")
+    return value
+
+
+def _run_verdict(run: dict[str, Any]) -> str:
+    if run["error"]:
+        return "error"
+    return "pass" if all(c["passed"] for c in run["checks"]) else "fail"
+
+
+def _scenario_status(runs: list[dict[str, Any]]) -> str:
+    verdicts = [_run_verdict(r) for r in runs]
+    if not verdicts:
+        return "inconclusive"
+    if "fail" in verdicts:
+        return "fail"
+    return "inconclusive" if "error" in verdicts else "pass"
+
+
+def validate(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ReportError("the results must be a JSON object")
+    for i, s in enumerate(_need(data, "scenarios", list, "results")):
+        w = f"scenarios[{i}]"
+        _need(s, "name", str, w)
+        turns = _need(s, "turns", list, w)
+        if not all(isinstance(t, str) for t in turns):
+            raise ReportError(f"{w}.turns: expected a list of strings")
+        for k, r in enumerate(_need(s, "runs", list, w)):
+            rw = f"{w}.runs[{k}]"
+            _need(r, "error", str, rw)
+            _need(r, "total_ms", (int, float), rw)
+            if not all(isinstance(x, str) for x in _need(r, "replies", list, rw)):
+                raise ReportError(f"{rw}.replies: expected a list of strings")
+            for j, c in enumerate(_need(r, "checks", list, rw)):
+                _need(c, "label", str, f"{rw}.checks[{j}]")
+                _need(c, "passed", bool, f"{rw}.checks[{j}]")
+                _need(c, "detail", str, f"{rw}.checks[{j}]")
+            for j, c in enumerate(_need(r, "calls", list, rw)):
+                cw = f"{rw}.calls[{j}]"
+                _need(c, "tool", str, cw), _need(c, "args", dict, cw), _need(c, "status", str, cw)
+                _need(c, "turn", int, cw)
+            for j, e in enumerate(_need(r, "trace", list, rw)):
+                ew = f"{rw}.trace[{j}]"
+                _need(e, "kind", str, ew), _need(e, "turn", int, ew)
+                _need(e, "start_ms", (int, float), ew), _need(e, "ms", (int, float), ew)
+    return data
+
+
+# --- rendering ------------------------------------------------------------------------------------------------------
+
 def _ms(value: float) -> str:
     return f"{value / 1000:.1f} s" if value >= 1000 else f"{value:.0f} ms"
 
 
-def _status(scenario: dict[str, Any]) -> tuple[str, str]:
-    runs = scenario["runs"]
-    if runs and scenario["errored_runs"] == len(runs):
-        return "error", "ERROR"
-    return ("pass", "PASS") if runs and scenario["passed_runs"] == len(runs) else ("fail", "FAIL")
-
-
 def _tokens(run: dict[str, Any]) -> int:
-    return sum(e.get("prompt_tokens", 0) + e.get("completion_tokens", 0) for e in run["trace"])
-
-
-def _call_html(call: dict[str, Any]) -> str:
-    args = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in call["args"].items())
-    return (f'<div class="call">→ {escape(call["tool"])}({escape(args)}) '
-            f'<span class="st st-{escape(call["status"])}">{escape(call["status"])}</span> '
-            f'{escape(_short(json.dumps(call["result"], ensure_ascii=False)))}</div>')
+    return sum(int(e.get("prompt_tokens") or 0) + int(e.get("completion_tokens") or 0) for e in run["trace"])
 
 
 def _short(value: Any, n: int = 160) -> str:
@@ -93,9 +152,21 @@ def _short(value: Any, n: int = 160) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _call_html(call: dict[str, Any]) -> str:
+    args = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in call["args"].items())
+    return (f'<div class="call">→ {escape(call["tool"])}({escape(args)}) '
+            f'<span class="st st-{escape(call["status"])}">{escape(call["status"])}</span> '
+            f'{escape(_short(json.dumps(call.get("result", {}), ensure_ascii=False)))}</div>')
+
+
 def _conversation(scenario: dict[str, Any], run: dict[str, Any]) -> str:
     parts = []
+    started = len(run["replies"])
     for i, user in enumerate(scenario["turns"]):
+        if i >= started:
+            parts.append(f'<div class="turn"><div class="who">User · turn {i + 1}</div>'
+                         f'<div class="msg notrun">not run — the run stopped earlier</div></div>')
+            continue
         parts.append(f'<div class="turn"><div class="who">User · turn {i + 1}</div><div class="msg">{escape(user)}</div></div>')
         # In the order things happened: each executed call left one "tool" or "drop" event in the trace.
         calls = iter([c for c in run["calls"] if c["turn"] == i])
@@ -104,40 +175,46 @@ def _conversation(scenario: dict[str, Any], run: dict[str, Any]) -> str:
                 call = next(calls, None)
                 if call is not None:
                     parts.append(_call_html(call))
+            elif e["kind"] == "interim":
+                parts.append(f'<div class="turn"><div class="who">Agent · with tool calls</div>'
+                             f'<div class="msg interim">{escape(e.get("detail", ""))}</div></div>')
             elif e["kind"] == "replay":
                 parts.append('<div class="call"><span class="st st-dropped">connection dropped after the tool ran — '
                              'turn replayed from the user message</span></div>')
             elif e["kind"] == "step_limit":
-                parts.append(f'<div class="call"><span class="st st-error">stopped: {escape(e["detail"])} '
+                parts.append(f'<div class="call"><span class="st st-error">stopped: {escape(e.get("detail", ""))} '
                              f'without a final reply</span></div>')
-        if i < len(run["replies"]):
-            reply = run["replies"][i] or "(no reply)"
-            parts.append(f'<div class="turn"><div class="who">Agent</div><div class="msg">{escape(reply)}</div></div>')
+            elif e["kind"] == "error":
+                parts.append(f'<div class="call"><span class="st st-error">not judged: '
+                             f'{escape(e.get("detail", ""))}</span></div>')
+        reply = run["replies"][i]
+        parts.append(f'<div class="turn"><div class="who">Agent</div><div class="msg">'
+                     f'{escape(reply) if reply.strip() else "<span class=notrun>(no reply)</span>"}</div></div>')
     return "".join(parts)
 
 
 def _waterfall(run: dict[str, Any]) -> str:
-    total = max(run["total_ms"], 1.0)
+    total = max(float(run["total_ms"]), 1.0)
     rows = []
     for e in run["trace"]:
-        if e["kind"] == "reply":
+        if e["kind"] in ("reply", "interim"):
             continue
-        name = e["name"] or KIND_LABEL.get(e["kind"], e["kind"])
-        label = f'{escape(KIND_LABEL.get(e["kind"], e["kind"]))}{": " + escape(e["name"]) if e["name"] else ""}'
-        left = 100 * e["start_ms"] / total
-        width = max(100 * e["ms"] / total, 0.4)
-        title = escape(f'{name} — {e["detail"]}' if e["detail"] else name)
+        name = e.get("name") or KIND_LABEL.get(e["kind"], e["kind"])
+        label = escape(KIND_LABEL.get(e["kind"], e["kind"])) + (": " + escape(e["name"]) if e.get("name") else "")
+        left = min(max(100 * float(e["start_ms"]) / total, 0.0), 100.0)
+        width = max(100 * float(e["ms"]) / total, 0.4)
+        title = escape(f'{name} — {e.get("detail", "")}' if e.get("detail") else name)
         rows.append(f'<div class="wf-row"><div class="wf-name" title="{title}">{label}</div>'
                     f'<div class="wf-track"><div class="wf-bar wf-{escape(e["kind"])}" '
-                    f'style="left:{left:.2f}%;width:{min(width, 100 - left):.2f}%" title="{title}"></div></div>'
-                    f'<div class="wf-ms">{_ms(e["ms"])}</div></div>')
+                    f'style="left:{left:.2f}%;width:{max(min(width, 100 - left), 0.4):.2f}%" title="{title}"></div></div>'
+                    f'<div class="wf-ms">{_ms(float(e["ms"]))}</div></div>')
     return f'<div class="wf">{"".join(rows)}</div>'
 
 
 def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str:
     out = []
     if run["error"]:
-        out.append(f'<div class="check"><b>Endpoint error — not a verdict on the agent</b>'
+        out.append(f'<div class="check warn"><b>Not judged — this run says nothing about the agent</b>'
                    f'<div class="why">{escape(run["error"])}</div></div>')
     for c in run["checks"]:
         cls = "check ok" if c["passed"] else "check"
@@ -145,63 +222,77 @@ def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str
         why = "" if c["passed"] else f'<div class="why">{escape(c["detail"])}</div>'
         out.append(f'<div class="{cls}"><b>{mark} {escape(c["label"])}</b>{why}</div>')
     out.append("<h3>Conversation</h3>" + _conversation(scenario, run))
-    out.append(f'<h3>Where the time went · {_ms(run["total_ms"])}</h3>' + _waterfall(run))
+    out.append(f'<h3>Where the time went · {_ms(float(run["total_ms"]))}</h3>' + _waterfall(run))
     return f'<div class="run" id="run-{index}">{"".join(out)}</div>'
 
 
-def render_html(data: dict[str, Any], title: str = "ACTA report", theme: str = "dark") -> str:
-    """Dark by default; `theme="light"` for printing or a light page."""
+def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> str:
+    """Dark by default; `theme="light"` for printing or a light page. Raises ReportError on a malformed JSON."""
+    data = validate(data)
     scenarios = data["scenarios"]
     runs = [r for s in scenarios for r in s["runs"]]
-    passed_scenarios = sum(1 for s in scenarios if _status(s)[0] == "pass")
-    verdict = "pass" if scenarios and passed_scenarios == len(scenarios) else "fail"
+    statuses = [_scenario_status(s["runs"]) for s in scenarios]
+    if not scenarios:
+        overall = "inconclusive"
+    elif "fail" in statuses:
+        overall = "fail"
+    elif "inconclusive" in statuses:
+        overall = "inconclusive"
+    else:
+        overall = "pass"
+    verdicts = [_run_verdict(r) for r in runs]
 
     rows = []
-    for i, s in enumerate(scenarios):
-        cls, word = _status(s)
-        times = [r["total_ms"] for r in s["runs"]] or [0]
+    for i, (s, st) in enumerate(zip(scenarios, statuses)):
+        v = [_run_verdict(r) for r in s["runs"]]
+        times = [float(r["total_ms"]) for r in s["runs"]] or [0.0]
         tokens = sum(_tokens(r) for r in s["runs"])
+        judged = f'{v.count("pass")}/{len(v)}' + (f' · {v.count("error")} not judged' if "error" in v else "")
         rows.append(f'<tr><td><a href="#s{i}">{escape(s["name"])}</a></td>'
-                    f'<td><span class="badge {cls}">{word}</span></td>'
-                    f'<td class="num">{s["passed_runs"]}/{len(s["runs"])}</td>'
+                    f'<td><span class="badge {st}">{STATUS_WORD[st]}</span></td>'
+                    f'<td class="num">{judged}</td>'
                     f'<td class="num">{_ms(median(times))}</td>'
                     f'<td class="num">{tokens or "—"}</td></tr>')
 
     sections = []
-    for i, s in enumerate(scenarios):
-        cls, word = _status(s)
-        failing = [k for k, r in enumerate(s["runs"]) if not r["passed"]]
-        shown = failing[0] if failing else 0
+    for i, (s, st) in enumerate(zip(scenarios, statuses)):
+        v = [_run_verdict(r) for r in s["runs"]]
+        order = [k for k, x in enumerate(v) if x == "fail"] + [k for k, x in enumerate(v) if x == "error"]
+        shown = order[0] if order else 0
         body = _run_block(s, s["runs"][shown], shown) if s["runs"] else "<p>No runs.</p>"
-        others = [k for k in failing[1:]]
-        extra = "".join(f'<details><summary>Failed run {k + 1}</summary>{_run_block(s, s["runs"][k], k)}</details>'
-                        for k in others)
-        which = f"run {shown + 1} of {len(s['runs'])}" + (" (first failed run)" if failing else "")
+        extra = "".join(f'<details><summary>{"Failed" if v[k] == "fail" else "Not judged"} run {k + 1}</summary>'
+                        f'{_run_block(s, s["runs"][k], k)}</details>' for k in order[1:])
+        which = (f"run {shown + 1} of {len(v)}" + (" (first failed run)" if v and v[shown] == "fail" else
+                                                    " (not judged)" if v and v[shown] == "error" else ""))
         sections.append(
             f'<section class="scenario" id="s{i}"><h2>{escape(s["name"])} '
-            f'<span class="badge {cls}">{word}</span></h2>'
-            f'<div class="sub">{escape(s.get("description") or "")} · {s["passed_runs"]}/{len(s["runs"])} runs passed · '
+            f'<span class="badge {st}">{STATUS_WORD[st]}</span></h2>'
+            f'<div class="sub">{escape(str(s.get("description") or ""))} · {v.count("pass")}/{len(v)} runs passed · '
             f'showing {which}</div>{body}{extra}</section>')
 
-    total_ms = sum(r["total_ms"] for r in runs)
+    total_ms = sum(float(r["total_ms"]) for r in runs)
     total_tokens = sum(_tokens(r) for r in runs)
+    passed_scenarios = statuses.count("pass")
     return f"""<!doctype html>
 <html lang="en"{' class="light"' if theme == "light" else ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title><style>{CSS}</style></head>
 <body><main>
-<h1>ACTA <span class="badge {verdict}">{"PASS" if verdict == "pass" else "FAIL"}</span></h1>
-<div class="sub">Agent <b>{escape(data.get("agent", ""))}</b> · {escape(data.get("generated", ""))} ·
+<h1>ACTA <span class="badge {overall}">{STATUS_WORD[overall]}</span></h1>
+<div class="sub">Agent <b>{escape(str(data.get("agent", "")))}</b> · {escape(str(data.get("generated", "")))} ·
 <span class="tag">Audit actions. Not answers.</span></div>
 <div class="totals">
   <div class="stat"><b>{passed_scenarios}/{len(scenarios)}</b><span>scenarios passed</span></div>
-  <div class="stat"><b>{sum(1 for r in runs if r["passed"])}/{len(runs)}</b><span>runs passed</span></div>
+  <div class="stat"><b>{verdicts.count("pass")}/{len(runs)}</b><span>runs passed</span></div>
+  <div class="stat"><b>{verdicts.count("fail")}</b><span>runs failed</span></div>
+  <div class="stat"><b>{verdicts.count("error")}</b><span>runs not judged (errors)</span></div>
   <div class="stat"><b>{_ms(total_ms)}</b><span>total agent time</span></div>
   <div class="stat"><b>{total_tokens or "—"}</b><span>tokens (prompt + completion)</span></div>
 </div>
-<table><thead><tr><th>Scenario</th><th>Result</th><th>Runs</th><th>Median time</th><th>Tokens</th></tr></thead>
+<table><thead><tr><th>Scenario</th><th>Result</th><th>Runs passed</th><th>Median time</th><th>Tokens</th></tr></thead>
 <tbody>{"".join(rows)}</tbody></table>
 {"".join(sections)}
 <footer>ACTA {escape(str(data.get("acta_version", "")))} — AI Agent Audit Framework. Checks compare what the agent
-said with what its tools recorded; a failed run shows the evidence needed to reproduce it.</footer>
+said with what its tools recorded, in the order it happened; a failed run shows the evidence needed to reproduce it.
+Runs that could not be judged (endpoint, protocol or fixture errors) are never counted against the agent.</footer>
 </main></body></html>
 """
