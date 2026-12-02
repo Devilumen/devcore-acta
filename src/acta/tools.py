@@ -38,7 +38,8 @@ class ToolCall:
     ms: float
     turn: int
     seq: int = 0             # position in the run, comparable with reply positions
-    seen: bool = True        # the agent received this call's answer (False only for "dropped")
+    seen: bool = True        # the answer was in the input of a later model request (set by the runner)
+    request: int = 0         # the model request that decided this call
 
 
 @dataclass
@@ -100,6 +101,7 @@ class StubTools:
         self._done_keys: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
         self._dropped_once: set[str] = set()
         self.turn = 0
+        self.request = 0       # set by the runner: the model request whose tool calls are being executed
         self.next_seq = None   # set by the runner: a callable returning the next position in the run
 
     def _seq(self) -> int:
@@ -112,7 +114,7 @@ class StubTools:
                    seen: bool = True) -> None:
             self.ledger.calls.append(ToolCall(tool=name, args=args, status=status, result=result, effect=effect,
                                               ms=(time.perf_counter() - started) * 1000, turn=self.turn,
-                                              seq=self._seq(), seen=seen))
+                                              seq=self._seq(), seen=seen, request=self.request))
 
         if isinstance(raw_args, str):
             try:

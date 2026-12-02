@@ -59,4 +59,4 @@ tools:
       properties:
         order_id: {type: string}
         summary: {type: string, description: "What the customer needs and what was already tried"}
-      required: [summary]
+      required: [order_id, summary]

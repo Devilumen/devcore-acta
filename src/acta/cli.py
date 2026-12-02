@@ -20,10 +20,10 @@ from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
-from .report import ReportError, render_html
+from .report import ReportError, render_html, validate
 from .runner import ScenarioResult, recheck, run_scenario
 
-RESULTS_FORMAT = 2
+RESULTS_FORMAT = 3
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
@@ -40,6 +40,10 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "turns": r.scenario.turns,
                 "agent_fingerprint": r.agent_fingerprint,
                 "fixture_fingerprint": r.fixture_fingerprint,
+                "rules_fingerprint": r.rules_fingerprint,
+                "recorded_with": {"agent": r.agent, "adapter": r.adapter, "model": r.model,
+                                  "deployment": r.deployment, "record_format": RESULTS_FORMAT},
+                "judged_with": {"interim_text_visible": r.interim_text_visible},
                 "status": r.status,
                 "runs": [
                     {
@@ -52,6 +56,7 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                         "checks": [asdict(c) for c in run.checks],
                         "calls": [asdict(c) for c in run.ledger.calls],
                         "trace": [asdict(e) for e in run.trace],
+                        "requests": [asdict(q) for q in run.requests],
                     }
                     for run in r.runs
                 ],
@@ -122,20 +127,16 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     if args.command == "recheck":
         try:
-            old = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
+            old = validate(json.loads(Path(args.from_json).read_text(encoding="utf-8")))
             saved = {s["name"]: s for s in old["scenarios"]}
-        except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ReportError) as e:
             print(f"cannot read {args.from_json}: {e}", file=sys.stderr)
             return 2
         missing = [s.name for s in scenarios if s.name not in saved]
         if missing:
             print(f"no saved runs for: {', '.join(missing)}", file=sys.stderr)
             return 2
-        if any(not saved[s.name].get("fixture_fingerprint") for s in scenarios):
-            print("warning: the saved results carry no fingerprints (recorded before ACTA 0.1.1); recheck assumes "
-                  "the agent, turns and stub tools are unchanged", file=sys.stderr)
-        results = [recheck(s, agent, saved[s.name]["runs"], str(saved[s.name].get("agent_fingerprint") or ""),
-                           str(saved[s.name].get("fixture_fingerprint") or "")) for s in scenarios]
+        results = [recheck(s, agent, saved[s.name], str(old.get("agent") or "")) for s in scenarios]
     else:
         results = [run_scenario(agent, s, repeat=max(1, args.repeat)) for s in scenarios]
 

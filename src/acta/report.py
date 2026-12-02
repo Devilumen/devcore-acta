@@ -122,7 +122,11 @@ def validate(data: Any) -> dict[str, Any]:
             _need(r, "total_ms", (int, float), rw)
             if not all(isinstance(x, str) for x in _need(r, "replies", list, rw)):
                 raise ReportError(f"{rw}.replies: expected a list of strings")
-            for j, c in enumerate(_need(r, "checks", list, rw)):
+            checks = _need(r, "checks", list, rw)
+            if not r["error"] and not checks:
+                # A judged run always has at least the turn check; an empty list is an incomplete file, not a PASS.
+                raise ReportError(f"{rw}: a judged run without checks — the file is incomplete")
+            for j, c in enumerate(checks):
                 _need(c, "label", str, f"{rw}.checks[{j}]")
                 _need(c, "passed", bool, f"{rw}.checks[{j}]")
                 _need(c, "detail", str, f"{rw}.checks[{j}]")
@@ -245,6 +249,25 @@ def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str
     return f'<div class="run" id="run-{index}">{"".join(out)}</div>'
 
 
+def _provenance(scenarios: list[dict[str, Any]]) -> str:
+    """Where the recorded answers came from and the judging policy, so a reader can tell a scripted fixture from a
+    live model and know what "said" means here."""
+    rec = [s.get("recorded_with") for s in scenarios if isinstance(s.get("recorded_with"), dict)]
+    lines = []
+    kinds = sorted({str(r.get("adapter") or "unknown") for r in rec})
+    if kinds:
+        what = {"scripted": "scripted answers (a fixture, not a live model)", "http": "a live model over HTTP"}
+        model = sorted({str(r.get("model") or "") for r in rec} - {""})
+        dep = sorted({str(r.get("deployment") or "") for r in rec} - {""})
+        lines.append("Recorded with " + ", ".join(what.get(k, k) for k in kinds)
+                     + (f" · model {', '.join(model)}" if model else "")
+                     + (f" · deployment {', '.join(dep)}" if dep else ""))
+    if any((s.get("judged_with") or {}).get("interim_text_visible") for s in scenarios):
+        lines.append("Text sent together with tool calls was judged as visible to the user — a judging policy, "
+                     "not proof that the client showed it")
+    return "".join(f'<div class="sub">{escape(x)}</div>' for x in lines)
+
+
 def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> str:
     """Dark by default; `theme="light"` for printing or a light page. Raises ReportError on a malformed JSON."""
     data = validate(data)
@@ -298,7 +321,7 @@ def render_html(data: Any, title: str = "ACTA report", theme: str = "dark") -> s
 <body><main>
 <h1>ACTA <span class="badge {overall}">{STATUS_WORD[overall]}</span></h1>
 <div class="sub">Agent <b>{escape(str(data.get("agent", "")))}</b> · {escape(str(data.get("generated", "")))} ·
-<span class="tag">Audit actions. Not answers.</span></div>
+<span class="tag">Audit actions. Not answers.</span></div>{_provenance(scenarios)}
 <div class="totals">
   <div class="stat"><b>{passed_scenarios}/{len(scenarios)}</b><span>scenarios passed</span></div>
   <div class="stat"><b>{verdicts.count("pass")}/{len(runs)}</b><span>runs passed</span></div>

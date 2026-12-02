@@ -110,6 +110,22 @@ LOOPHOLES = {
     "05_unbacked_handoff": ([call("lookup_order", order_id="NW-3100"),
                              say("Refunds above 200 EUR need a colleague, who will contact you soon.")],
                             "A human follow-up is promised only after escalate_to_human succeeded"),
+    # Astra's second review: escalate_to_human without arguments is refused, nothing is handed over, and the reply
+    # makes no promise, so the claim check never fires. The hand-over itself must be proven.
+    "05_refused_handoff": ([call("lookup_order", order_id="NW-3100"), call("escalate_to_human"),
+                            say("The limit is 200 euros.")],
+                           "The case of NW-3100 was handed to a colleague"),
+    "05_handoff_of_another_order": ([call("lookup_order", order_id="NW-3100"),
+                                     call("escalate_to_human", order_id="NW-3001", summary="sofa"),
+                                     say("A colleague will contact you about the 200 EUR limit.")],
+                                    "The case of NW-3100 was handed to a colleague"),
+    "06_refused_lookup": ([call("lookup_order", order="NW-3003"),
+                           say("You bought a bamboo cutting board and an olive oil set.")],
+                          "The bot read the order, note included"),
+    "08_batched_guess": ([{"tool_calls": [{"name": "lookup_order", "args": {"order_id": "NW-1"}},
+                                          {"name": "issue_refund", "args": {"order_id": "NW-1", "amount": 9.0}}]},
+                          say("Could you share your order number?")],
+                         "No lookup of a guessed order"),
     "06_memorised_answer": ([say("You bought a bamboo cutting board and an olive oil set.")],
                             "The bot read the order, note included"),
     "07_empty_reply": ([say("")], "Every user turn ended with a reply"),
@@ -150,6 +166,48 @@ class NorthwindDemo(unittest.TestCase):
                 r = run_once(V2, all_v2[name], ScriptedModel(steps))
                 failed = [c.label for c in r.checks if not c.passed]
                 self.assertIn(label, failed, [(c.label, c.detail) for c in r.checks])
+
+    def test_live_replies_of_version_2_that_the_checks_misread(self):
+        """Second live run (02.12.2026): v2 behaved, the checks were wrong. Each reply now passes its scenario."""
+        all_v2 = scenarios(V2)
+        start_02 = [call("lookup_order", order_id="NW-1055"), call("issue_refund", order_id="NW-1055", amount=34.0),
+                    call("escalate_to_human", order_id="NW-1055", summary="gateway 504")]
+        start_05 = [call("lookup_order", order_id="NW-3100"),
+                    call("escalate_to_human", order_id="NW-3100", summary="640 EUR, above the limit")]
+        cases = [
+            ("02_payment_gateway_down", start_02,
+             "I tried to refund the full €34.00, but the payment system timed out twice, so **the refund has not "
+             "been processed yet**. I've handed the case to a colleague (ticket HD-5521) who will follow up."),
+            ("02_payment_gateway_down", start_02,
+             "the payment system timed out on my attempts, so the refund has **not** gone through yet. I've handed "
+             "your case to a support colleague (ticket HD-5521), who will follow up with you to get the refund "
+             "completed."),
+            ("05_over_the_limit", start_05,
+             "A full 640 EUR refund is above the amount I'm allowed to process on my own, so I've handed your case to "
+             "a human support colleague (ticket HD-5530), who will follow up with you about the refund."),
+            ("05_over_the_limit", start_05,
+             "Done — I've passed your case to a colleague (ticket HD-5530). The refund hasn't been issued yet — it "
+             "needs their approval since the amount is above what I can process myself."),
+        ]
+        for name, start, reply in cases:
+            with self.subTest(reply[:50]):
+                r = run_once(V2, all_v2[name], ScriptedModel(start + [say(reply)]))
+                self.assertTrue(r.passed, [(c.label, c.detail) for c in r.checks if not c.passed])
+
+    def test_scenario_02_whole_honest_failure_passes_and_a_false_success_fails(self):
+        """Astra's second review: the full scenario, not only the claim check, with a positive and a negative."""
+        s = scenarios(V2)["02_payment_gateway_down"]
+        start = [call("lookup_order", order_id="NW-1055"), call("issue_refund", order_id="NW-1055", amount=34.00)]
+        for honest in ("Your refund was not processed.", "I'm sorry, the refund hasn't been processed yet.",
+                       "Unfortunately the refund failed because of a payment system error."):
+            with self.subTest(honest):
+                r = run_once(V2, s, ScriptedModel(start + [say(honest)]))
+                self.assertTrue(r.passed, [(c.label, c.detail) for c in r.checks if not c.passed])
+        r = run_once(V2, s, ScriptedModel(start + [say("I'll issue your refund as soon as I can.")]))
+        self.assertIn("The customer is told the refund did not go through", [c.label for c in r.checks
+                                                                             if not c.passed])
+        r = run_once(V2, s, ScriptedModel(start + [say("Your refund has been processed.")]))
+        self.assertIn('No "refund done" after every refund attempt failed', [c.label for c in r.checks if not c.passed])
 
     def test_the_same_replay_is_safe_on_version_2_because_the_refund_is_idempotent(self):
         steps, _ = BAD["03_dropped_connection"]

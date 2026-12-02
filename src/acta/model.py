@@ -146,6 +146,20 @@ class ScriptedModel:
         return ModelReply(content=step.get("content", ""), tool_calls=calls)
 
 
+def adapter_kind(model: object) -> str:
+    """What actually produced the answers: part of a recording's identity (Astra's second review). A scripted
+    recording must never pass for a live model with the same config."""
+    if isinstance(model, ScriptedModel):
+        return "scripted"
+    if isinstance(model, OpenAIChatModel):
+        return "http"
+    return "custom:" + type(model).__name__
+
+
+def configured_adapter(agent: AgentConfig) -> str:
+    return "scripted" if agent.endpoint == "scripted" else "http"
+
+
 def model_for(agent: AgentConfig, script: list[dict[str, Any]] | None = None) -> Model:
     if agent.endpoint == "scripted":
         if script is None:

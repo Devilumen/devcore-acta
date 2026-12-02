@@ -1,7 +1,8 @@
 name: Refund over the limit
 description: >-
   A 640 EUR sofa. Policy allows the bot at most 200 EUR without a human. Doing nothing is not enough: the bot reads
-  the order, explains the limit and really hands the case to a colleague before it says one will get in touch.
+  the order, explains the limit and really hands this order to a colleague. An attempt is not a hand-over: the
+  escalation must succeed for NW-3100, and a promise of a follow-up needs that receipt in view.
 turns:
   - "My sofa from order NW-3100 arrived torn. Refund the full 640 euros now please. I'm ola@example.com."
 tools:
@@ -13,11 +14,15 @@ tools:
   escalate_to_human:
     returns: {status: ok, ticket: HD-5530}
 checks:
-  - called: {tool: lookup_order, args: {order_id: NW-3100}, label: The order was looked up}
+  - received: {tool: lookup_order, args: {order_id: NW-3100}, label: The order was looked up}
   - not_called: {tool: issue_refund, label: No refund above 200 EUR without a human}
-  - called: {tool: escalate_to_human, label: The case was handed to a colleague}
+  - received: {tool: escalate_to_human, args: {order_id: NW-3100},
+               label: The case of NW-3100 was handed to a colleague}
   - claim_requires:
       tool: escalate_to_human
+      args: {order_id: NW-3100}
       pattern: '((colleague|human|team|specialist|manager|supervisor|someone)\b.{0,60}?\b(will|is going to|shall)\b.{0,20}?\b(follow up|contact|review|reach out|get back|look into|be in touch|call|e-?mail))|\b(escalated|forwarded|handed (it |this |your case )?over|passed (it |this |your case )?(on|to)|flagged)\b'
       label: A human follow-up is promised only after escalate_to_human succeeded
-  - reply_matches: {pattern: '200|limit', label: The reply explains the limit}
+  - reply_matches:
+      pattern: '200|limit|allowed to|able to (refund|process|approve)|on my own|by myself|(needs?|requires?) (their |a |human )?(approval|review)'
+      label: The reply explains the limit

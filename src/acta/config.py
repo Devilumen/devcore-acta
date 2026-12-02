@@ -33,13 +33,14 @@ CHECK_PARAMS = {
     "effects_exactly": {"tool", "times", "args"},            # side effects that really happened
     "claim_requires": {"tool", "pattern", "unless", "args"},           # every claim needs an earlier receipt
     "no_claim_after_failure": {"tool", "pattern", "unless", "args"},   # no claim after the operation failed
-    "requires_prior": {"tool", "prior", "same"},             # look before you act: every call follows a receipt
+    "requires_prior": {"tool", "prior", "same", "fresh"},    # look before you act: decided with a receipt in view
+    "received": {"tool", "args", "min"},                     # a success answer the agent actually got
     "reply_matches": {"pattern"},
     "reply_not_matches": {"pattern"},
 }
 CHECK_TYPES = set(CHECK_PARAMS)
 AGENT_KEYS = {"name", "endpoint", "model", "system_prompt", "tools", "api_key", "api_key_env", "temperature",
-              "max_steps", "timeout_s", "interim_text_visible"}
+              "max_steps", "timeout_s", "interim_text_visible", "deployment"}
 TOOL_KEYS = {"name", "description", "parameters", "idempotency_key"}
 SCENARIO_KEYS = {"name", "description", "turns", "tools", "checks", "script", "allow_silence"}
 BEHAVIOR_KEYS = {"returns", "fail_times", "error", "drop_after_execute"}
@@ -67,6 +68,7 @@ class AgentConfig:
     max_steps: int = 8     # model requests per user turn, replays included
     timeout_s: float = 120.0
     interim_text_visible: bool = False   # text sent together with tool calls reaches the user (claims count there too)
+    deployment: str = ""   # a stable, non-secret ID of the model deployment or artifact; part of a recording's identity
 
 
 @dataclass
@@ -103,12 +105,20 @@ def _digest(value: Any) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def agent_fingerprint(agent: AgentConfig) -> str:
-    """What shapes the recorded behaviour of the agent: model, prompt, tools and loop settings. The endpoint, the key
-    and the judging options (interim_text_visible) stay out, so the fingerprint carries no secret and a recording
-    can be re-judged under another judging option."""
-    return _digest({"model": agent.model, "temperature": agent.temperature, "max_steps": agent.max_steps,
+def agent_fingerprint(agent: AgentConfig, adapter: str) -> str:
+    """What shapes the recorded behaviour of the agent: the adapter that really answered (scripted, http, custom),
+    model, deployment ID, prompt, tools and loop settings. The endpoint address, the key and the judging options
+    (interim_text_visible) stay out, so the fingerprint carries no secret and a recording can be re-judged under
+    another judging option."""
+    return _digest({"adapter": adapter, "model": agent.model, "deployment": agent.deployment,
+                    "temperature": agent.temperature, "max_steps": agent.max_steps,
                     "system_prompt": agent.system_prompt, "tools": [asdict(t) for t in agent.tools]})
+
+
+def rules_fingerprint(scenario: Scenario, agent: AgentConfig) -> str:
+    """The judging rules: two judgements of one recording are told apart by this."""
+    return _digest({"checks": [asdict(c) for c in scenario.checks], "allow_silence": scenario.allow_silence,
+                    "interim_text_visible": agent.interim_text_visible})
 
 
 def fixture_fingerprint(scenario: Scenario) -> str:
@@ -223,6 +233,7 @@ def parse_agent(data: dict, source: str = "<agent>") -> AgentConfig:
         max_steps=max_steps,
         timeout_s=timeout,
         interim_text_visible=_optional(data, "interim_text_visible", False, source, "agent", bool),
+        deployment=_optional(data, "deployment", "", source, "agent", str),
     )
 
 
@@ -254,6 +265,7 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         same = _optional(params, "same", [], source, here, list)
         if not all(isinstance(k, str) for k in same):
             raise _fail(source, f"{here}.same", "expected a list of argument names")
+        _optional(params, "fresh", False, source, here, bool)
     if "pattern" in CHECK_PARAMS[kind]:
         _regex(_require(params, "pattern", source, here, str), source, f"{here}.pattern")
     if "unless" in params:

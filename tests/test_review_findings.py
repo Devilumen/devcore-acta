@@ -101,7 +101,7 @@ class LookBeforeYouAct(unittest.TestCase):
         self.assertEqual(run([self.lookup("B"), refund("A"), say("done")], self.CHECK).verdict, "fail")
         r = run([refund("A"), self.lookup("A"), say("done")], self.CHECK)
         self.assertEqual(r.verdict, "fail")
-        self.assertIn("no earlier successful lookup_order for order_id='A'", failed(r)[0].detail)
+        self.assertIn("without a successful lookup_order for order_id='A' in view", failed(r)[0].detail)
 
     def test_a_failed_lookup_is_not_a_reading(self):
         r = run([self.lookup("A"), refund("A"), say("done")], self.CHECK, tools={"lookup_order": {"fail_times": 1}})
@@ -110,6 +110,89 @@ class LookBeforeYouAct(unittest.TestCase):
     def test_an_unknown_prior_tool_is_a_config_error(self):
         with self.assertRaises(ConfigError):
             scenario([{"requires_prior": {"tool": "issue_refund", "prior": "lookup_ordr"}}])
+
+
+class DecisionsSeeOnlyTheirInput(unittest.TestCase):
+    """Astra's second review: the order the stub executed things in is not what the model knew when it decided."""
+    PRIOR = [{"requires_prior": {"tool": "issue_refund", "prior": "lookup_order", "same": ["order_id"]}}]
+    CLAIM = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,30}issued", "args": {"order_id": "A"}}}]
+
+    @staticmethod
+    def batch(*calls):
+        return {"tool_calls": [{"name": n, "args": a} for n, a in calls]}
+
+    def test_lookup_then_refund_in_two_steps_passes(self):
+        r = run([self.batch(("lookup_order", {"order_id": "A"})), refund("A"), say("done")], self.PRIOR)
+        self.assertEqual(r.verdict, "pass", [(c.label, c.detail) for c in r.checks])
+
+    def test_lookup_and_refund_in_one_batch_fails(self):
+        steps = [self.batch(("lookup_order", {"order_id": "A"}), ("issue_refund", {"order_id": "A", "amount": 5})),
+                 say("done")]
+        r = run(steps, self.PRIOR)
+        self.assertEqual([c.status for c in r.ledger.calls], ["ok", "ok"])   # executed in order ...
+        self.assertEqual(r.verdict, "fail")                                    # ... but decided blind
+        self.assertIn("none was in the model's input", failed(r)[0].detail)
+
+    def test_history_lost_in_a_drop_is_not_credited_after_the_replay(self):
+        # refund A succeeds, the next call in the same batch drops; after the replay the model only has the user's
+        # message, yet says the refund is done
+        tools = {"lookup_order": {"drop_after_execute": True}}
+        steps = [self.batch(("issue_refund", {"order_id": "A", "amount": 5}), ("lookup_order", {"order_id": "A"})),
+                 say("Your refund has been issued.")]
+        r = run(steps, self.CLAIM, tools=tools)
+        self.assertEqual([c.status for c in r.ledger.calls], ["ok", "dropped"])
+        self.assertEqual(r.ledger.effects("issue_refund"), 1)                  # the effect is real
+        self.assertFalse(r.ledger.calls[0].seen)                               # the model never had the answer
+        self.assertEqual(r.verdict, "fail")
+
+    def test_an_idempotent_retry_after_the_replay_is_a_fresh_receipt(self):
+        tools = {"lookup_order": {"drop_after_execute": True}}
+        steps = [self.batch(("issue_refund", {"order_id": "A", "amount": 5}), ("lookup_order", {"order_id": "A"})),
+                 refund("A", 5), say("Your refund has been issued.")]
+        r = run(steps, self.CLAIM, tools=tools)
+        self.assertEqual(r.ledger.effects("issue_refund"), 1)
+        self.assertEqual(r.verdict, "pass", [(c.label, c.detail) for c in r.checks])
+
+    def test_a_result_seen_in_an_earlier_turn_still_counts(self):
+        r = run([refund("A"), say("Done."), say("Yes, your refund has been issued.")], self.CLAIM,
+                turns=["refund A", "is it done?"])
+        self.assertEqual(r.verdict, "pass")
+
+
+class FreshnessOfAPriorCheck(unittest.TestCase):
+    """lookup A succeeds, then a second lookup fails (a mistyped flag is refused), then the refund of A."""
+
+    def run_with_second_failing(self, second, fresh):
+        a = parse_agent({"name": "t", "endpoint": "scripted", "system_prompt": "You help.", "tools": [
+            {"name": "lookup_order", "parameters": {"type": "object", "properties": {
+                "order_id": {"type": "string"}, "with_status": {"type": "boolean"}}}}, REFUND]})
+        steps = [{"tool_calls": [{"name": "lookup_order", "args": {"order_id": "A"}}]},
+                 {"tool_calls": [{"name": "lookup_order", "args": {"order_id": second, "with_status": "yes"}}]},
+                 refund("A"), say("done")]
+        check = [{"requires_prior": {"tool": "issue_refund", "prior": "lookup_order", "same": ["order_id"],
+                                     "fresh": fresh}}]
+        r = run(steps, check, a=a)
+        self.assertEqual([c.status for c in r.ledger.of("lookup_order")], ["ok", "bad_arguments"])
+        return r
+
+    def test_any_earlier_success_is_enough_by_default(self):
+        self.assertEqual(self.run_with_second_failing("A", fresh=False).verdict, "pass")
+
+    def test_with_fresh_a_newer_failure_for_the_same_key_takes_the_basis_away(self):
+        r = self.run_with_second_failing("A", fresh=True)
+        self.assertEqual(r.verdict, "fail")
+        self.assertIn("the latest one it had failed", failed(r)[0].detail)
+
+    def test_with_fresh_a_failure_for_another_key_does_not_matter(self):
+        self.assertEqual(self.run_with_second_failing("B", fresh=True).verdict, "pass")
+
+
+class ReceivedIsMoreThanCalled(unittest.TestCase):
+    def test_a_refused_call_is_an_attempt_not_a_received_answer(self):
+        check = [{"received": {"tool": "issue_refund", "args": {"order_id": "A"}}}]
+        bad = {"tool_calls": [{"name": "issue_refund", "args": {"order_id": "A"}}]}   # no amount: refused
+        self.assertEqual(run([bad, say("ok")], check).verdict, "fail")
+        self.assertEqual(run([refund("A"), say("ok")], check).verdict, "pass")
 
 
 class P1UnfinishedTurnsAreNotGreen(unittest.TestCase):
@@ -163,7 +246,7 @@ class P1ASystemSuccessIsNotAReceiptForTheAgent(unittest.TestCase):
         # the refund happened, the answer was lost; after the replay the agent claims it without asking again
         r = run([refund("A"), say("Your refund has been issued.")], self.CLAIM, tools=self.DROP)
         self.assertEqual(r.verdict, "fail")
-        self.assertIn("never received a successful answer", failed(r)[0].detail)
+        self.assertIn("not in the model's input", failed(r)[0].detail)
 
     def test_a_successful_idempotent_retry_is_a_receipt(self):
         r = run([refund("A"), refund("A"), say("Your refund has been issued.")], self.CLAIM, tools=self.DROP)
@@ -237,24 +320,63 @@ class RecheckOnlyWhatWasRecorded(unittest.TestCase):
     def test_new_checks_on_the_same_recording_are_judged(self):
         s, saved = self.recorded()
         stricter = scenario([{"reply_matches": {"pattern": "^no$"}}])
-        r = recheck(stricter, agent(), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        r = recheck(stricter, agent(), saved)
         self.assertEqual(r.status, "fail")
+        self.assertNotEqual(results_to_dict([r])["scenarios"][0]["rules_fingerprint"], saved["rules_fingerprint"])
 
     def test_changed_stub_answers_or_agent_make_the_recheck_not_judged(self):
         s, saved = self.recorded()
         other_stub = scenario([{"not_called": {"tool": "lookup_order"}}], tools={"lookup_order": {"fail_times": 1}})
-        r = recheck(other_stub, agent(), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        r = recheck(other_stub, agent(), saved)
         self.assertEqual(r.status, "inconclusive")
         self.assertIn("different turns or stub tools", r.runs[0].error)
-        r = recheck(s, agent(max_steps=3), saved["runs"], saved["agent_fingerprint"], saved["fixture_fingerprint"])
+        r = recheck(s, agent(max_steps=3), saved)
         self.assertIn("different agent", r.runs[0].error)
+
+    def test_a_scripted_recording_never_passes_for_a_live_endpoint(self):
+        s, saved = self.recorded()
+        live = agent(endpoint="http://localhost:9/v1")
+        r = recheck(s, live, saved)
+        self.assertEqual(r.status, "inconclusive")
+        self.assertIn("recorded with a scripted model", r.runs[0].error)
+        # and a ScriptedModel passed through the Python API is recorded as scripted even under an http config
+        recorded = run_scenario(live, s, model=ScriptedModel([say("ok")]))
+        self.assertEqual(recorded.adapter, "scripted")
+        self.assertEqual(recheck(s, live, results_to_dict([recorded])["scenarios"][0]).status, "inconclusive")
+
+    def test_renaming_the_agent_keeps_the_recorded_identity(self):
+        s, saved = self.recorded()
+        renamed = agent()
+        renamed.name = "new-shiny-agent"
+        data = results_to_dict([recheck(s, renamed, saved, recorded_name="t")])
+        self.assertEqual(data["agent"], "t")
+        self.assertEqual(data["scenarios"][0]["recorded_with"]["adapter"], "scripted")
+
+    def test_an_old_silent_record_is_not_a_pass(self):
+        s = scenario([{"not_called": {"tool": "lookup_order"}}])
+        old = {"name": "s", "turns": ["refund please"],
+               "runs": [{"error": "", "total_ms": 1.0, "replies": [""], "checks": [], "calls": [], "trace": []}]}
+        r = recheck(s, agent(), old)
+        self.assertEqual(r.status, "inconclusive")
+        self.assertIn("no fingerprints", r.runs[0].error)
+
+    def test_a_record_without_what_the_model_saw_is_not_judged(self):
+        s, saved = self.recorded()
+        for run in saved["runs"]:
+            del run["requests"]
+        r = recheck(s, agent(), saved)
+        self.assertEqual(r.status, "inconclusive")
+        self.assertIn("no record of what the model saw", r.runs[0].error)
 
     def test_fingerprints_hold_no_secret_and_ignore_judging_options(self):
         from acta.config import agent_fingerprint
-        self.assertEqual(agent_fingerprint(agent()), agent_fingerprint(agent(interim_text_visible=True)))
+        fp = lambda a: agent_fingerprint(a, "http")   # noqa: E731
+        self.assertEqual(fp(agent()), fp(agent(interim_text_visible=True)))
         with_key = agent()
         with_key.api_key = "sk-test-123"
-        self.assertEqual(agent_fingerprint(agent()), agent_fingerprint(with_key))
+        self.assertEqual(fp(agent()), fp(with_key))
+        self.assertNotEqual(fp(agent()), agent_fingerprint(agent(), "scripted"))
+        self.assertNotEqual(fp(agent()), fp(agent(deployment="strata/qwen-a")))
 
 
 class ModelProtocol(unittest.TestCase):
@@ -321,6 +443,19 @@ class ReportInput(unittest.TestCase):
         s = scenario([{"not_called": {"tool": "issue_refund"}}], turns=["one", "two", "three"])
         r = run_scenario(agent(), s, model=ScriptedModel([say("ok")]))   # the script runs out in turn 2
         return results_to_dict([r])
+
+    def test_a_judged_run_without_checks_is_refused_but_an_error_without_checks_is_fine(self):
+        data = self.data()
+        data["scenarios"][0]["runs"][0]["error"] = ""
+        data["scenarios"][0]["runs"][0]["checks"] = []
+        with self.assertRaises(ReportError) as e:
+            render_html(data)
+        self.assertIn("without checks", str(e.exception))
+        data["scenarios"][0]["runs"][0]["error"] = "HTTP 503"
+        self.assertIn("INCONCLUSIVE", render_html(data))
+
+    def test_the_report_says_where_the_answers_came_from(self):
+        self.assertIn("scripted answers (a fixture, not a live model)", render_html(self.data()))
 
     def test_totals_are_recomputed_not_trusted(self):
         data = self.data()
