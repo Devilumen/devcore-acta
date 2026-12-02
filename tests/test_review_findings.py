@@ -380,6 +380,112 @@ class TheWholeRecordMustAgree(unittest.TestCase):
         self.assertEqual(r.status, "fail")
 
 
+LOOKUP_A = {"tool_calls": [{"name": "lookup_order", "args": {"order_id": "A"}}]}
+
+
+class TurnEndingsAndTheLedgerMustAgree(unittest.TestCase):
+    """Astra's review of 0.1.4: the turn check trusted the outcome labels, and the ledger (effects included) was not
+    matched with the tool events of the trace."""
+
+    def record(self, steps, checks, a=None, turns=("refund A",), tools=None, **extra):
+        a = a or agent()
+        s = scenario(checks, turns=turns, tools=tools, **extra)
+        return s, a, results_to_dict([run_scenario(a, s, model=ScriptedModel(steps))])["scenarios"][0]
+
+    def status(self, s, a, saved):
+        r = recheck(s, a, saved)
+        return r.status, (r.runs[0].error if r.runs else "")
+
+    # --- every way a turn ends, recorded by the runner itself, keeps its result on recheck ---
+    def test_every_ending_keeps_its_result(self):
+        none = [{"not_called": {"tool": "issue_refund"}}]
+        cases = [
+            ("replied", [say("Hello.")], {}, None, "pass"),
+            ("silence allowed", [say("")], {"allow_silence": True}, None, "pass"),
+            ("silence not allowed", [say("")], {}, None, "fail"),
+            ("step limit", [LOOKUP_A] * 3, {}, agent(max_steps=2), "fail"),
+            ("model error", [], {}, None, "inconclusive"),
+        ]
+        for name, steps, extra, a, expected in cases:
+            with self.subTest(name):
+                s, a2, saved = self.record(steps, none, a=a, **extra)
+                self.assertEqual(self.status(s, a2, saved)[0], expected)
+
+    def test_a_step_limit_relabelled_as_allowed_silence_is_not_judged(self):
+        s, a, saved = self.record([LOOKUP_A] * 3, [{"not_called": {"tool": "issue_refund"}}], a=agent(max_steps=2),
+                                  allow_silence=True)
+        self.assertEqual(self.status(s, a, saved)[0], "fail")
+        saved["runs"][0]["outcomes"] = ["silent"]
+        status, error = self.status(s, a, saved)
+        self.assertEqual(status, "inconclusive")
+        self.assertIn("turn 1 is marked 'silent'", error)
+
+    def test_a_silence_relabelled_as_a_reply_is_not_judged(self):
+        s, a, saved = self.record([say("")], [{"not_called": {"tool": "issue_refund"}}])
+        saved["runs"][0]["outcomes"] = ["replied"]
+        self.assertIn("turn 1 is marked 'replied'", self.status(s, a, saved)[1])
+
+    def test_a_missing_last_turn_is_not_judged(self):
+        s, a, saved = self.record([say("Hi."), say("Refund issued.")], CLAIM_A_ANY, turns=["hi", "refund A"])
+        self.assertEqual(self.status(s, a, saved)[0], "fail")
+        run = saved["runs"][0]
+        run["replies"], run["outcomes"] = run["replies"][:1], run["outcomes"][:1]
+        run["statements"] = [x for x in run["statements"] if x["turn"] == 0]
+        run["requests"] = [x for x in run["requests"] if x["turn"] == 0]
+        run["trace"] = [x for x in run["trace"] if x["turn"] == 0]
+        self.assertIn("1 of the scenario's 2 turns were played", self.status(s, a, saved)[1])
+
+    # --- the ledger against the trace and the stubs ---
+    DROP = {"issue_refund": {"drop_after_execute": True}}
+    ONE = [{"effects_exactly": {"tool": "issue_refund", "times": 1}}]
+
+    def test_two_attempts_one_effect_is_a_fact(self):
+        s, a, saved = self.record([refund("A", 5), refund("A", 5), say("Refund issued.")], self.ONE, tools=self.DROP)
+        calls = saved["runs"][0]["calls"]
+        self.assertEqual([(c["status"], c["effect"]) for c in calls], [("dropped", True), ("ok", False)])
+        self.assertEqual(self.status(s, a, saved)[0], "pass")
+
+    def test_an_effect_flag_the_stub_would_not_give_is_not_judged(self):
+        s, a, saved = self.record([refund("A", 5), refund("A", 5), say("Refund issued.")], self.ONE, tools=self.DROP)
+        saved["runs"][0]["calls"][1]["effect"] = True
+        status, error = self.status(s, a, saved)
+        self.assertEqual(status, "inconclusive")
+        self.assertIn("the scenario's stub gives ok, no effect", error)
+
+    def test_a_failed_call_relabelled_as_ok_is_not_judged(self):
+        s, a, saved = self.record([refund("A", 5), say("Sorry.")], self.ONE, tools={"issue_refund": {"fail_times": 9}})
+        call = saved["runs"][0]["calls"][0]
+        call.update(status="ok", effect=True)
+        self.assertIn("does not match its trace event", self.status(s, a, saved)[1])
+        next(e for e in saved["runs"][0]["trace"] if e["kind"] == "tool")["detail"] = "ok"
+        self.assertIn("the scenario's stub gives error", self.status(s, a, saved)[1])
+
+    def test_a_lost_tool_event_is_not_judged(self):
+        s, a, saved = self.record([refund("A", 5), say("Done.")], self.ONE)
+        saved["runs"][0]["trace"] = [e for e in saved["runs"][0]["trace"] if e["kind"] != "tool"]
+        self.assertIn("the trace shows 0", self.status(s, a, saved)[1])
+
+    def test_a_replay_without_a_drop_is_not_judged(self):
+        s, a, saved = self.record([refund("A", 5), refund("A", 5), say("Done.")], self.ONE, tools=self.DROP)
+        for e in saved["runs"][0]["trace"]:
+            if e["kind"] == "drop":
+                e["kind"] = "tool"
+        self.assertEqual(self.status(s, a, saved)[0], "inconclusive")
+
+    def test_a_turn_out_of_range_is_refused_and_the_neighbour_judged(self):
+        a, s = agent(), scenario(self.ONE)
+        result = run_scenario(a, s, repeat=2, model=ScriptedModel([refund("A", 5), say("Done.")]))
+        saved = results_to_dict([result])["scenarios"][0]
+        for request in saved["runs"][0]["requests"]:
+            request["turn"] = 7
+        r = recheck(s, a, saved)
+        self.assertEqual([x.verdict for x in r.runs], ["error", "pass"])
+        self.assertIn("contradiction", r.runs[0].error)
+
+
+CLAIM_A_ANY = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
+
+
 class P1UnfinishedTurnsAreNotGreen(unittest.TestCase):
     def test_hitting_the_step_limit_fails_even_if_every_prohibition_holds(self):
         a = agent(max_steps=2)

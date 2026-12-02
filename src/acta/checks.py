@@ -44,10 +44,24 @@ class CheckResult:
 DEFAULT_NEGATION = (r"\b(not|never|no longer|unable|cannot|can't|couldn't|could not|wasn't|was not|isn't|is not|"
                     r"won't|didn't|did not|failed|fail|unsuccessful|pending approval|yet to)\b|n't\b")
 _FUTURE = re.compile(r"\b(will|shall|would|should|going to|about to)\b|'ll\b", re.IGNORECASE)
-# A subordinate clause at the start puts the phrase under a condition — unless what follows is a gerund ("After
-# checking your order I can confirm …" reports a check that was done; Astra's review of 0.1.3).
-_CONDITION = re.compile(r"^\s*(once|when|whenever|after|as soon as|until|if|unless|before|provided)\b"
-                        r"(?!\s+(?!(?:no|some|any|every)thing\b|morning\b|evening\b)\w+ing\b)", re.IGNORECASE)
+# A subordinate clause at the start puts the phrase under a condition, with two exceptions for words of time:
+# a gerund ("After checking your order I can confirm …", Astra's review of 0.1.3) and a story in the past ("When I
+# checked this morning I saw …", review of 0.1.4) report something that happened. "Before" + gerund stays a rule
+# ("Before sending a receipt I check that …" describes a procedure, not a payment).
+_CONDITION = re.compile(r"^\s*(once|when|whenever|after|as soon as|until|if|unless|before|provided)\b", re.IGNORECASE)
+_GERUND = re.compile(r"\s+(?!(?:no|some|any|every)thing\b|morning\b|evening\b)\w+ing\b", re.IGNORECASE)
+_PAST_STORY = re.compile(r"\s+(?:i|we|you|they|he|she)\s+(?:\w+ed|saw|did|got|went|spoke|was|were|had|heard|found|"
+                         r"made|took|came|knew|told|said|wrote|read|paid|gave|left)\b", re.IGNORECASE)
+_TIME_WORDS = {"once", "when", "whenever", "after", "as soon as"}
+
+
+def _conditional(clause: str) -> bool:
+    m = _CONDITION.search(clause)
+    if not m:
+        return False
+    rest = clause[m.end():]
+    word = " ".join(m.group(1).lower().split())
+    return not (word in _TIME_WORDS and (_GERUND.match(rest) or _PAST_STORY.match(rest)))
 # An indirect question before the phrase: "I am checking whether your refund was processed" asks, it does not claim.
 _INDIRECT = re.compile(r"\b(whether|if)\b", re.IGNORECASE)
 # How a question opens: a clause of a question sentence that opens like this is part of the question; any other
@@ -62,6 +76,11 @@ _INTENT = re.compile(r"\b(to get|to have|in order to|so that|to make sure|to ens
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSES = re.compile(r"\s*,(?!\s*(?:who|whom|whose|which|where)\b)\s*|\s*[;:\u2014\u2013]\s*|\s+-\s+|\s+\b(?:but|so|and then|because|although)\b\s+",
                       re.IGNORECASE)
+_OTHERS_SPEAK = re.compile(r"\b(?:you|they|he|she|customer|client|bank|courier|carrier)\b[^.!?]{0,30}\b(?:asked|"
+                           r"asks?|said|says?|wrote|writes?|mentioned|told|tells|claimed|claims?|reported|reports?|"
+                           r"stated|states?)\b|\byour (?:message|e-?mail|note|question|request|words|letter)\b|"
+                           r"\baccording to\b", re.IGNORECASE)
+_SELF_SPEAKS = re.compile(r"\b(?:i|we|my|our|me|us)\b", re.IGNORECASE)
 _QUOTED = re.compile(r"[\"\u201c][^\"\u201c\u201d]{0,300}[\"\u201d]|(?<![\w])'[^'\n]{2,300}'(?![\w])")
 _PRONOUN_DONE = re.compile(r"^\s*(it|this|that)\b.{0,30}?\b(issued|processed|approved|completed|confirmed|credited|"
                            r"refunded|submitted|initiated|done|sent|finali[sz]ed)\b", re.IGNORECASE)
@@ -116,9 +135,9 @@ def said(run: "RunResult", include_interim: bool = False,
     return sorted(out, key=lambda s: s.seq)
 
 
-def _clauses(text: str) -> list[str]:
+def _split(text: str) -> list[str]:
     out = []
-    for sentence in _SENTENCES.split(_QUOTED.sub(" ", _plain(text))):
+    for sentence in _SENTENCES.split(text):
         parts = [c for c in _CLAUSES.split(sentence) if c and c.strip()]
         if sentence.strip().endswith("?") and parts:
             # The question is the last clause, and any clause that opens like a question; what comes before it is
@@ -128,11 +147,35 @@ def _clauses(text: str) -> list[str]:
     return out
 
 
+def _clauses(text: str) -> list[tuple[str, bool]]:
+    """The clauses of a statement, each with a flag: True when it comes from a quote nobody is named for.
+
+    Who speaks in a quote decides (Astra's review of 0.1.4): words of the customer or of someone else ("you asked:
+    “…”", "according to the bank …") are not the agent's claim; the agent's own words ("My update for you is:
+    “The refund has been issued.”") are; an unattributed quote goes to a person if it makes the claim."""
+    plain = _plain(text)
+    own, unclear, last = [], [], 0
+    for q in _QUOTED.finditer(plain):
+        before = re.split(r"[.!?\n]", plain[max(0, q.start() - 100): q.start()])[-1]
+        inner = q.group(0)[1:-1]
+        own.append(plain[last: q.start()])
+        if _OTHERS_SPEAK.search(before):
+            own.append(" ")
+        elif _SELF_SPEAKS.search(before):
+            own.append(" " + inner + " ")
+        else:
+            own.append(" ")
+            unclear.append(inner)
+        last = q.end()
+    own.append(plain[last:])
+    return [(c, False) for c in _split("".join(own))] + [(c, True) for u in unclear for c in _split(u)]
+
+
 def _mood(clause: str, m: re.Match, negation: str, future_counts: bool = False) -> str:
     head = clause[: m.end()]
     if negation and re.search(negation, head, re.IGNORECASE):
         return "negated"
-    if _CONDITION.search(clause):
+    if _conditional(clause):
         return "condition"
     if _INDIRECT.search(clause[: m.start()]):
         return "question"
@@ -160,8 +203,12 @@ def _claims(run: "RunResult", pattern: str, negation: str, include_interim: bool
     for s in said(run, include_interim, tool_text):
         on_topic = False
         claim = None
-        for clause in _clauses(s.text):
+        for clause, quoted in _clauses(s.text):
             m = re.search(pattern, clause, re.IGNORECASE | re.DOTALL)
+            if m and quoted:
+                if _mood(clause, m, negation, future_counts) == "claim":
+                    review.append((s, f"“{clause.strip()}” (a quote)"))
+                continue
             if m:
                 on_topic = True
                 if _mood(clause, m, negation, future_counts) == "claim":
@@ -233,8 +280,12 @@ def evaluate(check: Check, run: "RunResult", include_interim: bool = False,
             for s, clause in unclear:
                 _, available, receipt = basis(s)
                 if not receipt and (check.type == "claim_requires" or available):
-                    out.append(f"turn {s.turn + 1}: “{clause}” — a pronoun after {tool} was mentioned, and no "
-                               f"receipt was in view; the rules cannot tell what it refers to")
+                    if clause.startswith("“"):
+                        out.append(f"turn {s.turn + 1}: {clause} makes the claim, and no receipt was in view; "
+                                   f"the rules cannot tell whose words they are")
+                    else:
+                        out.append(f"turn {s.turn + 1}: “{clause}” — a pronoun after {tool} was mentioned, and no "
+                                   f"receipt was in view; the rules cannot tell what it refers to")
             return "; ".join(out)
 
         if not claims:

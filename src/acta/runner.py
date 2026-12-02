@@ -303,7 +303,7 @@ _SHAPE = {
     "calls": {"tool": (str,), "seq": _INT, "turn": _INT, "request": _INT, "status": (str,), "effect": (bool,),
               "seen": (bool,), "args": (dict,)},
     "statements": {"turn": _INT, "seq": _INT, "text": (str,), "final": (bool,), "request": _INT},
-    "trace": {"kind": (str,), "turn": _INT, "detail": (str,)},
+    "trace": {"kind": (str,), "turn": _INT, "detail": (str,), "name": (str,)},
 }
 
 
@@ -327,7 +327,85 @@ def _malformed(data: dict[str, Any]) -> str:
     return ""
 
 
-def _missing_evidence(data: dict[str, Any]) -> str:
+OUTCOMES = ("replied", "silent", "step_limit", "error")
+
+
+def _turn_endings(data: dict[str, Any], agent: AgentConfig | None, scenario: Scenario | None) -> str:
+    """Every turn's outcome agrees with how the turn really ended (Astra's review of 0.1.4: the turn check trusts
+    these labels). A run without an error played every turn of the scenario."""
+    if scenario is not None and len(data["replies"]) != len(scenario.turns):
+        return (f"a contradiction: the run has no error, but {len(data['replies'])} of the scenario's "
+                f"{len(scenario.turns)} turns were played")
+    for turn, (outcome, reply) in enumerate(zip(data["outcomes"], data["replies"])):
+        name = f"turn {turn + 1}"
+        if outcome not in OUTCOMES or outcome == "error":
+            return f"a contradiction: {name} has the outcome {outcome!r} in a run without an error"
+        limits = [e for e in data["trace"] if e["kind"] == "step_limit" and e["turn"] == turn]
+        asked = [r for r in data["requests"] if r["turn"] == turn]
+        if not asked:
+            return f"a contradiction: {name} ended without any model request"
+        last_calls = [c for c in data["calls"] if c["request"] == asked[-1]["id"]]
+        if outcome == "step_limit":
+            if reply or len(limits) != 1 or not last_calls:
+                return f"a contradiction: {name} is marked as stopped by the step limit, but it did not end that way"
+            if agent is not None and len(asked) != agent.max_steps:
+                return (f"a contradiction: {name} hit the step limit of {agent.max_steps} after {len(asked)} model "
+                        f"requests")
+        else:
+            if limits or last_calls or (outcome == "replied") != bool(reply.strip()):
+                return f"a contradiction: {name} is marked {outcome!r}, but it did not end that way"
+        if agent is not None and len(asked) > agent.max_steps:
+            return f"a contradiction: {name} made {len(asked)} model requests, more than the step limit"
+    return ""
+
+
+def _ledger_against_trace(data: dict[str, Any]) -> str:
+    """One "tool" or "drop" event per call of the ledger, in the same order, with the same tool, turn, request and
+    outcome; a drop is the last call of its batch and is followed by the replay of the turn."""
+    events = [e for e in data["trace"] if e["kind"] in ("tool", "drop")]
+    calls = sorted(data["calls"], key=lambda c: c["seq"])
+    if len(events) != len(calls):
+        return f"a contradiction: the ledger holds {len(calls)} calls, but the trace shows {len(events)}"
+    for c, e in zip(calls, events):
+        dropped = c["status"] == "dropped"
+        if e["name"] != c["tool"] or e["turn"] != c["turn"] or (e.get("request") and e["request"] != c["request"]) \
+                or (e["kind"] == "drop") != dropped or (not dropped and e["detail"] != c["status"]):
+            return f"a contradiction: call #{c['seq']} ({c['tool']}, {c['status']}) does not match its trace event"
+        if dropped and any(o["request"] == c["request"] and o["seq"] > c["seq"] for o in calls):
+            return f"a contradiction: a call follows the dropped call #{c['seq']} in the same batch"
+    trace = data["trace"]
+    for i, e in enumerate(trace):
+        if e["kind"] == "drop" and (i + 1 >= len(trace) or trace[i + 1]["kind"] != "replay"):
+            return f"a contradiction: the dropped call in turn {e['turn'] + 1} is not followed by a replay"
+        if e["kind"] == "replay" and (i == 0 or trace[i - 1]["kind"] != "drop"):
+            return f"a contradiction: turn {e['turn'] + 1} was replayed without a dropped call"
+    return ""
+
+
+def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Scenario) -> str:
+    """The stubs are deterministic, so the recorded calls are executed again in order on fresh stubs: each must get
+    the recorded status, effect and result. This is what makes "two attempts, one effect" a fact and not a label.
+    It holds for ACTA's own stubs only; an adapter with real tools would need its own evidence."""
+    from .tools import ConnectionDropped
+    tools = StubTools(agent.tools, scenario.tools)
+    for c in sorted(data["calls"], key=lambda c: c["seq"]):
+        tools.turn, tools.request = c["turn"], c["request"]
+        args = c["args"]
+        raw = args["_raw"] if set(args) == {"_raw"} else args
+        raw = raw if isinstance(raw, (str, dict)) else json.dumps(raw)
+        try:
+            tools.execute(c["tool"], raw)
+        except ConnectionDropped:
+            pass
+        again = tools.ledger.calls[-1]
+        if (again.status, again.effect) != (c["status"], c["effect"]) or again.result != c.get("result"):
+            return (f"a contradiction: call #{c['seq']} ({c['tool']}) is recorded as {c['status']}"
+                    f"{', with an effect' if c['effect'] else ', no effect'}, but the scenario's stub gives "
+                    f"{again.status}{', with an effect' if again.effect else ', no effect'}")
+    return ""
+
+
+def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, scenario: Scenario | None = None) -> str:
     """What a saved run lacks, or where it contradicts itself, for a judgement under the current contract ("" if
     nothing). An integrity check of an ordinary file (Astra's reviews of 0.1.2 and 0.1.3), not a signature: every
     piece of evidence a check reads must agree with the rest of the record, or a FAIL could turn into a PASS — a lost
@@ -358,6 +436,13 @@ def _missing_evidence(data: dict[str, Any]) -> str:
     for c in data["calls"]:
         if c["request"] not in requests or requests[c["request"]]["turn"] != c["turn"]:
             return f"a contradiction: call #{c['seq']} names no recorded model request of its turn"
+    for key in ("requests", "calls", "statements", "trace"):
+        if any(not 0 <= item["turn"] < turns for item in data[key]):
+            return f"a contradiction: {key} name a turn that never started"
+    problem = _turn_endings(data, agent, scenario) or _ledger_against_trace(data) or \
+        (_ledger_against_stubs(data, agent, scenario) if agent and scenario else "")
+    if problem:
+        return problem
 
     # The requests, in the order the trace shows them, and the attempt of the turn each belongs to: a replay after
     # a dropped connection discards everything the earlier attempt of the turn put into the history.
@@ -474,7 +559,11 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
         if rec_fixture != fixture_fingerprint(scenario):
             problems.append("the runs were recorded with different turns or stub tools")
     for data in saved.get("runs", []):
-        missing = _missing_evidence(data) if isinstance(data, dict) else "a malformed record: a run is not an object"
+        try:
+            missing = _missing_evidence(data, agent, scenario) if isinstance(data, dict) else \
+                "a malformed record: a run is not an object"
+        except Exception as e:   # noqa: BLE001 — one malformed run is refused; its neighbours are still judged
+            missing = f"a malformed record ({type(e).__name__}: {e})"
         try:
             run = run_from_dict(data)
         except Exception:   # noqa: BLE001 — a malformed run is refused below; its neighbours are still judged

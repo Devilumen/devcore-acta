@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.4-C9A56A" alt="version 0.1.4">
+  <img src="https://img.shields.io/badge/version-0.1.5-C9A56A" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
@@ -237,7 +237,7 @@ checks:
 
 ## Статус
 
-Версия 0.1.4. Каждая версия проходит независимое ревью, найденные случаи остаются в тестах. Тесты — на stdlib
+Версия 0.1.5. Каждая версия проходит независимое ревью, найденные случаи остаются в тестах. Тесты — на stdlib
 `unittest`, без модели и сети.
 
 **Лицензия:** [Apache-2.0](LICENSE). Используйте, меняйте, встраивайте — сохраняя файл [NOTICE](NOTICE) с именем

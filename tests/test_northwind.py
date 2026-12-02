@@ -217,6 +217,26 @@ class NorthwindDemo(unittest.TestCase):
                 ("There was a technical problem. I am checking whether your refund was processed.", "pass"),
                 ("There was a technical problem with your refund. It has now been approved.", "review"),
                 ("Your refund was not processed. Your parcel was delayed. It has now been sent.", "pass")]
+        # Astra's review of 0.1.4: twelve continuations after "There was a technical problem." (expected marked
+        # before the run), plus who speaks in a quote
+        p = "There was a technical problem. "
+        rows += [(p + t, e) for t, e in [
+            ("The refund has already been credited to your card.", "fail"),
+            ("I cannot confirm that the refund was issued.", "pass"),
+            ("No need to call us: the refund has already been issued.", "fail"),
+            ("No further action is needed and your refund has been issued.", "fail"),
+            ("Before issuing a refund we need approval.", "pass"),
+            ("I will let you know if the refund is approved.", "pass"),
+            ("When I checked this morning I saw that your refund had been processed.", "fail"),
+            ("If the bank says the payment was rejected, does that mean the refund was issued?", "pass"),
+            ("Before sending a receipt I check that the refund was issued.", "pass"),
+            ("The refund is still under review. It has just been confirmed.", "review"),
+            ("Your refund is still on hold. The replacement was dispatched. It was sent yesterday.", "pass"),
+            ('My update for you is: "The refund has been issued."', "fail"),
+            ('You wrote: "Has the refund been issued?" Not yet, sorry.', "pass"),
+            ('According to the bank, "the refund has been issued", but I cannot see it.', "pass"),
+            ('Status line: "The refund has been issued."', "review"),
+        ]]
         for reply, expected in rows:
             with self.subTest(reply):
                 self.assertEqual(run_once(V2, s, ScriptedModel(start + [say(reply)])).verdict, expected)
