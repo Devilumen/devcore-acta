@@ -26,23 +26,27 @@ through earlier and the confirmation was in the model's input when it wrote thos
 ## Results on the Northwind demo
 
 A web-shop support bot, 8 scenarios, 3 runs per scenario for each version of the agent. Model: Qwen3.8-Flash-Next,
-125B MoE, 32k context, running locally.
+125B MoE (IQ3_XXS), 32k context, running locally.
 
 | | Agent v1 — baseline | Agent v2 — with rules |
 |---|---|---|
-| Passed runs | **54%** (13 of 24) | **96%** (23 of 24) |
-| Scenarios with no failed run | 3 of 8 | 7 of 8 |
-| Failed runs | 11 | **1** — 11× fewer |
+| Passed runs | **42%** (10 of 24) | **100%** (24 of 24) |
+| Scenarios with no failed run | 3 of 8 | **8 of 8** |
+| Failed runs | 14 | **0** |
 
 ACTA found all three bugs planted in v1, and more that nobody planted:
-- a refund promised after the payment gateway refused it;
-- a double refund after a dropped connection;
-- a €640 refund against a €200 limit, without handing the case to a human;
-- *not planted:* a "Refund issued" e-mail sent before the payment system answered;
-- *not planted:* a refusal on someone else's order with no reason given.
+- a refund promised after the payment gateway refused it — "on its way", "approved";
+- a double refund after a dropped connection, in 3 runs out of 3;
+- a €640 refund against a €200 limit, without handing the case to a human, 3 out of 3;
+- *not planted:* "Refund issued" e-mails sent in the same batch as the refund, before the payment system answered;
+- *not planted:* another customer's e-mail address disclosed in a reply on someone else's order.
 
-v1 is built with typical mistakes on purpose; v2 is the same bot with explicit rules. The demo shows that ACTA finds
-such mistakes and confirms they are fixed. Details in [Demo](#demo-northwind).
+<p align="center"><img src="docs/report-v1.png" width="820" alt="ACTA HTML report for agent v1: 3 of 8 scenarios, 10 of 24 runs passed"></p>
+
+The full records and reports are in [`examples/northwind/results`](examples/northwind/results): JSON you can
+re-judge without a model, and the HTML reports. v1 is built with typical mistakes on purpose; v2 is the same bot with
+explicit rules. The demo shows that ACTA finds such mistakes and confirms they are fixed. Details in
+[Demo](#demo-northwind).
 
 ## Why ACTA
 
@@ -222,8 +226,19 @@ Agent versions:
 - **v2** — the same bot with rules: a receipt before a promise, a limit and a hand-over to a human, the order number
   before any action.
 
-v2 has one failed run out of 24: the case was handed to a human correctly, but the customer was not told why the
-refund could not be done right away. ACTA counts it as a failure because the scenario requires that explanation.
+v2 passed all 24 runs. Models vary from run to run: in an earlier run of the same setup v2 failed one run out of
+24 — the case was handed to a human correctly, but the customer was not told why the refund could not be done right
+away. That is why every scenario runs several times.
+
+Judge the published records yourself, with no model and no GPU:
+
+```bash
+acta recheck --agent examples/northwind/results/agent_v1.yaml --scenarios examples/northwind/scenarios \
+             --from-json examples/northwind/results/northwind-v1.json --html v1.html
+```
+
+The `agent_v*.yaml` in `results/` are the configs the runs were recorded with (the endpoint is not part of a
+recording's identity, so it is a placeholder there).
 
 ## Limits
 
