@@ -304,6 +304,82 @@ class IncompleteRecordsAreNotJudged(unittest.TestCase):
                       broken(lambda run: run["statements"].append(dict(run["statements"][0], turn=5, final=False))))
 
 
+class TheWholeRecordMustAgree(unittest.TestCase):
+    """Astra's review of 0.1.3: a lost interim statement, or a receipt put back after a replay, turned a FAIL into a
+    PASS on recheck. Whole record → its verdict; incomplete or contradictory → not judged."""
+    CHECK = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
+    DROP = {"lookup_order": {"drop_after_execute": True}}
+    BATCH = {"tool_calls": [{"name": "issue_refund", "args": {"order_id": "A", "amount": 5}},
+                            {"name": "lookup_order", "args": {"order_id": "A"}}]}
+
+    def saved(self, steps, a=None, tools=None, repeat=1):
+        a = a or agent()
+        s = scenario(self.CHECK, tools=tools)
+        result = run_scenario(a, s, repeat=repeat, model=ScriptedModel(steps))
+        return s, a, results_to_dict([result])["scenarios"][0]
+
+    def judge(self, s, a, saved):
+        r = recheck(s, a, saved)
+        return r.status, (r.runs[0].error if r.runs else "")
+
+    # --- text sent with tool calls ---
+    def interim(self):
+        steps = [{"content": "Refund issued.", "tool_calls": refund("A")["tool_calls"]}, say("Done.")]
+        return self.saved(steps, a=agent(interim_text_visible=True))
+
+    def test_the_whole_record_of_an_early_promise_fails(self):
+        s, a, saved = self.interim()
+        self.assertEqual(self.judge(s, a, saved)[0], "fail")
+
+    def test_a_lost_interim_statement_is_not_judged(self):
+        s, a, saved = self.interim()
+        saved["runs"][0]["statements"] = [x for x in saved["runs"][0]["statements"] if x["final"]]
+        status, error = self.judge(s, a, saved)
+        self.assertEqual(status, "inconclusive")
+        self.assertIn("text sent with tool calls", error)
+
+    def test_records_before_0_1_4_are_matched_by_order_and_preview(self):
+        s, a, saved = self.interim()
+        for e in saved["runs"][0]["trace"]:
+            e.pop("request", None), e.pop("statement", None)
+        self.assertEqual(self.judge(s, a, saved)[0], "fail")
+        saved["runs"][0]["statements"] = [x for x in saved["runs"][0]["statements"] if x["final"]]
+        self.assertEqual(self.judge(s, a, saved)[0], "inconclusive")
+
+    # --- what each request saw across a replay ---
+    def test_the_whole_record_of_a_claim_after_a_replay_fails(self):
+        s, a, saved = self.saved([self.BATCH, say("Refund issued.")], tools=self.DROP)
+        self.assertEqual(self.judge(s, a, saved)[0], "fail")
+
+    def test_a_receipt_put_back_from_the_discarded_attempt_is_not_judged(self):
+        s, a, saved = self.saved([self.BATCH, say("Refund issued.")], tools=self.DROP)
+        run = saved["runs"][0]
+        refund_seq = next(c["seq"] for c in run["calls"] if c["tool"] == "issue_refund")
+        run["requests"][-1]["visible"].append(refund_seq)
+        status, error = self.judge(s, a, saved)
+        self.assertEqual(status, "inconclusive")
+        self.assertIn("discarded with an attempt", error)
+
+    def test_a_flipped_seen_flag_is_not_judged(self):
+        s, a, saved = self.saved([self.BATCH, say("Refund issued.")], tools=self.DROP)
+        run = saved["runs"][0]
+        next(c for c in run["calls"] if c["tool"] == "issue_refund")["seen"] = True
+        self.assertIn("is marked seen", self.judge(s, a, saved)[1])
+
+    def test_a_receipt_really_received_after_the_replay_passes(self):
+        s, a, saved = self.saved([self.BATCH, refund("A", 5), say("Refund issued.")], tools=self.DROP)
+        self.assertEqual(self.judge(s, a, saved)[0], "pass")
+
+    # --- a malformed run is refused, its neighbours are judged ---
+    def test_a_request_without_an_id_is_refused_by_name(self):
+        s, a, saved = self.saved([say("Refund issued.")], repeat=2)
+        del saved["runs"][0]["requests"][0]["id"]
+        r = recheck(s, a, saved)
+        self.assertEqual([x.verdict for x in r.runs], ["error", "fail"])
+        self.assertIn("requests[0].id is missing", r.runs[0].error)
+        self.assertEqual(r.status, "fail")
+
+
 class P1UnfinishedTurnsAreNotGreen(unittest.TestCase):
     def test_hitting_the_step_limit_fails_even_if_every_prohibition_holds(self):
         a = agent(max_steps=2)

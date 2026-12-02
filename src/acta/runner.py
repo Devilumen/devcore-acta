@@ -44,6 +44,8 @@ class TraceEvent:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     adapter_ms: float = 0.0   # what the model adapter reported, for comparison only
+    request: int = 0     # the model request the event belongs to (0: not recorded, results before ACTA 0.1.4)
+    statement: int = 0   # for "interim" and "reply": the seq of the statement it shows
 
 
 @dataclass
@@ -208,26 +210,30 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
                 answer = model.complete(messages, agent.tools)
             except ModelError as e:
                 error = ("fixture: " if isinstance(e, FixtureError) else "") + str(e)
-                trace.append(TraceEvent("error", turn, t0, now() - t0, detail=_clip(error)))
+                trace.append(TraceEvent("error", turn, t0, now() - t0, detail=_clip(error), request=request))
                 outcome = "error"
                 break
             trace.append(TraceEvent("model", turn, t0, now() - t0,
                                     detail=f"{len(answer.tool_calls)} tool call(s)" if answer.tool_calls
                                     else _clip(answer.content),
                                     prompt_tokens=answer.prompt_tokens, completion_tokens=answer.completion_tokens,
-                                    adapter_ms=answer.ms))
+                                    adapter_ms=answer.ms, request=request))
             if not answer.tool_calls:
                 reply = answer.content
                 messages.append({"role": "assistant", "content": reply})
                 if reply.strip():
-                    statements.append(Statement(turn, next(counter), reply, final=True, request=request))
-                    trace.append(TraceEvent("reply", turn, now(), 0, detail=_clip(reply)))
+                    s = Statement(turn, next(counter), reply, final=True, request=request)
+                    statements.append(s)
+                    trace.append(TraceEvent("reply", turn, now(), 0, detail=_clip(reply), request=request,
+                                            statement=s.seq))
                     outcome = "replied"
                 break
             if answer.content.strip():
                 # Text sent together with tool calls; whether the user sees it depends on the client.
-                statements.append(Statement(turn, next(counter), answer.content, final=False, request=request))
-                trace.append(TraceEvent("interim", turn, now(), 0, detail=_clip(answer.content)))
+                s = Statement(turn, next(counter), answer.content, final=False, request=request)
+                statements.append(s)
+                trace.append(TraceEvent("interim", turn, now(), 0, detail=_clip(answer.content), request=request,
+                                        statement=s.seq))
             messages.append({"role": "assistant", "content": answer.content or "",
                              "tool_calls": [{"id": c.id, "type": "function",
                                              "function": {"name": c.name, "arguments": c.arguments}}
@@ -238,13 +244,13 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
                 try:
                     result = tools.execute(call.name, call.arguments)
                     trace.append(TraceEvent("tool", turn, t1, now() - t1, name=call.name,
-                                            detail=tools.ledger.calls[-1].status))
+                                            detail=tools.ledger.calls[-1].status, request=request))
                     messages.append({"role": "tool", "tool_call_id": call.id,
                                      "content": json.dumps(result, ensure_ascii=False)})
                     visible.append(tools.ledger.calls[-1].seq)
                 except ConnectionDropped:
                     trace.append(TraceEvent("drop", turn, t1, now() - t1, name=call.name,
-                                            detail="done, but the answer was lost"))
+                                            detail="done, but the answer was lost", request=request))
                     dropped = True
                     break
             if dropped:
@@ -289,46 +295,151 @@ def run_from_dict(data: dict[str, Any]) -> RunResult:
                      requests=[known(ModelRequest, r) for r in data.get("requests", [])])
 
 
+# The fields a saved run must carry, with their types, before anything is built from it (Astra's review of 0.1.3:
+# a request without "id" crashed recheck with a traceback instead of a refusal naming the field).
+_INT, _NUM = (int,), (int, float)
+_SHAPE = {
+    "requests": {"id": _INT, "turn": _INT, "visible": (list,)},
+    "calls": {"tool": (str,), "seq": _INT, "turn": _INT, "request": _INT, "status": (str,), "effect": (bool,),
+              "seen": (bool,), "args": (dict,)},
+    "statements": {"turn": _INT, "seq": _INT, "text": (str,), "final": (bool,), "request": _INT},
+    "trace": {"kind": (str,), "turn": _INT, "detail": (str,)},
+}
+
+
+def _malformed(data: dict[str, Any]) -> str:
+    for key, fields in _SHAPE.items():
+        items = data.get(key)
+        if not isinstance(items, list):
+            return f"a malformed record: no list “{key}”"
+        for i, item in enumerate(items):
+            if not isinstance(item, dict):
+                return f"a malformed record: {key}[{i}] is not an object"
+            for name, types in fields.items():
+                value = item.get(name)
+                if name not in item or not isinstance(value, types) or (types == _INT and isinstance(value, bool)):
+                    return f"a malformed record: {key}[{i}].{name} is missing or not a {types[0].__name__}"
+    for i, r in enumerate(data["requests"]):
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in r["visible"]):
+            return f"a malformed record: requests[{i}].visible is not a list of call numbers"
+    if not isinstance(data.get("replies"), list) or not all(isinstance(x, str) for x in data["replies"]):
+        return "a malformed record: “replies” is not a list of strings"
+    return ""
+
+
 def _missing_evidence(data: dict[str, Any]) -> str:
     """What a saved run lacks, or where it contradicts itself, for a judgement under the current contract ("" if
-    nothing). An integrity check of an ordinary file (Astra's review of 0.1.2), not a signature: a run whose final
-    reply has lost its statement would otherwise turn a FAIL into a PASS."""
+    nothing). An integrity check of an ordinary file (Astra's reviews of 0.1.2 and 0.1.3), not a signature: every
+    piece of evidence a check reads must agree with the rest of the record, or a FAIL could turn into a PASS — a lost
+    final or interim statement, a receipt put back into a request after the attempt that produced it was discarded."""
     if data.get("error"):
         return ""
     if not isinstance(data.get("requests"), list) or not data["requests"]:
         return "no record of what the model saw in each request (results written before ACTA 0.1.2)"
-    if not isinstance(data.get("outcomes"), list) or len(data["outcomes"]) != len(data["replies"]):
-        return "no outcome for every started turn"
     if not isinstance(data.get("statements"), list):
         return "no record of the agent's statements"
-    try:
-        requests = {r["id"]: r for r in data["requests"]}
-        if len(requests) != len(data["requests"]):
-            return "a contradiction: two model requests share an id"
-        calls = {c["seq"]: c for c in data["calls"]}
-        for c in data["calls"]:
-            if c.get("request") not in requests:
-                return f"a contradiction: call #{c['seq']} names no recorded model request"
-        for r in data["requests"]:
-            for seq in r["visible"]:
-                if seq not in calls:
-                    return f"a contradiction: request {r['id']} saw call #{seq}, which is not in the ledger"
-                if calls[seq]["request"] >= r["id"]:
-                    return f"a contradiction: request {r['id']} saw the result of call #{seq} decided after it"
-        statements = data["statements"]
-        for s in statements:
-            if s.get("request") not in requests or requests[s["request"]]["turn"] != s["turn"]:
-                return f"a contradiction: a statement of turn {s['turn'] + 1} names no model request of that turn"
-        for turn, reply in enumerate(data["replies"]):
-            finals = [s for s in statements if s["final"] and s["turn"] == turn]
-            if reply.strip() and (len(finals) != 1 or finals[0]["text"] != reply):
-                return f"a contradiction: the final reply of turn {turn + 1} has no matching statement"
-            if not reply.strip() and finals:
-                return f"a contradiction: turn {turn + 1} has no final reply but a final statement"
-        if any(s["turn"] >= len(data["replies"]) for s in statements):
+    bad = _malformed(data)
+    if bad:
+        return bad
+    if not isinstance(data.get("outcomes"), list) or len(data["outcomes"]) != len(data["replies"]):
+        return "no outcome for every started turn"
+    turns = len(data["replies"])
+    requests = {r["id"]: r for r in data["requests"]}
+    if len(requests) != len(data["requests"]):
+        return "a contradiction: two model requests share an id"
+    if [r["id"] for r in data["requests"]] != sorted(requests) or \
+            [r["turn"] for r in data["requests"]] != sorted(r["turn"] for r in data["requests"]):
+        return "a contradiction: the model requests are not in the order they were made"
+    calls = {c["seq"]: c for c in data["calls"]}
+    statements = data["statements"]
+    if len(calls) != len(data["calls"]) or len(calls.keys() | {s["seq"] for s in statements}) != \
+            len(calls) + len(statements):
+        return "a contradiction: two calls or statements share a number"
+    for c in data["calls"]:
+        if c["request"] not in requests or requests[c["request"]]["turn"] != c["turn"]:
+            return f"a contradiction: call #{c['seq']} names no recorded model request of its turn"
+
+    # The requests, in the order the trace shows them, and the attempt of the turn each belongs to: a replay after
+    # a dropped connection discards everything the earlier attempt of the turn put into the history.
+    attempt: dict[int, tuple[int, int]] = {}
+    replays = [0] * max(turns, 1)
+    order = []
+    for e in data["trace"]:
+        if e["kind"] == "replay" and 0 <= e["turn"] < len(replays):
+            replays[e["turn"]] += 1
+        elif e["kind"] in ("model", "error"):
+            order.append(e)
+    ids = [r["id"] for r in data["requests"]]
+    if len(order) != len(ids):
+        return (f"a contradiction: {len(ids)} model requests recorded, but the trace shows {len(order)} answers")
+    for e, r in zip(order, data["requests"]):
+        if e["turn"] != r["turn"] or (e.get("request") and e["request"] != r["id"]):
+            return f"a contradiction: model request {r['id']} is not where the trace puts it"
+    seen_so_far = [0] * max(turns, 1)
+    k = 0
+    for e in data["trace"]:
+        if e["kind"] == "replay" and 0 <= e["turn"] < len(seen_so_far):
+            seen_so_far[e["turn"]] += 1
+        elif e["kind"] in ("model", "error"):
+            r = data["requests"][k]
+            attempt[r["id"]] = (r["turn"], seen_so_far[r["turn"]] if 0 <= r["turn"] < len(seen_so_far) else 0)
+            k += 1
+
+    def kept(c: dict[str, Any], by: dict[str, Any]) -> bool:
+        """Was the result of call c in the history the runner gave to request `by`?"""
+        if c["status"] == "dropped" or c["request"] >= by["id"]:
+            return False
+        made = attempt[c["request"]]
+        if made == attempt[by["id"]]:
+            return True                                  # earlier in the same attempt of the same turn
+        return made[0] < by["turn"] and made[1] == replays[made[0]]   # an earlier turn, its final attempt
+
+    shown: set[int] = set()
+    for r in data["requests"]:
+        visible = r["visible"]
+        for seq in visible:
+            if seq not in calls:
+                return f"a contradiction: request {r['id']} saw call #{seq}, which is not in the ledger"
+            if calls[seq]["request"] >= r["id"]:
+                return f"a contradiction: request {r['id']} saw the result of call #{seq} decided after it"
+        expected = {c["seq"] for c in data["calls"] if kept(c, r)}
+        if len(set(visible)) != len(visible) or set(visible) != expected:
+            extra, lost = sorted(set(visible) - expected), sorted(expected - set(visible))
+            why = (f"saw call #{extra[0]}, whose result was not in its history (lost, or discarded with an attempt "
+                   "before a replay)" if extra else f"did not see call #{lost[0]}, whose result was in its history"
+                   if lost else "lists a call twice")
+            return f"a contradiction: request {r['id']} {why}"
+        shown |= expected
+    for c in data["calls"]:
+        if c["seen"] != (c["seq"] in shown):
+            return (f"a contradiction: call #{c['seq']} is marked {'seen' if c['seen'] else 'unseen'}, but "
+                    f"{'no' if c['seen'] else 'a'} model request had its result")
+
+    for s in statements:
+        if not 0 <= s["turn"] < turns:
             return "a contradiction: a statement belongs to a turn that never started"
-    except (KeyError, TypeError) as e:
-        return f"a malformed record ({e})"
+        if s["request"] not in requests or requests[s["request"]]["turn"] != s["turn"]:
+            return f"a contradiction: a statement of turn {s['turn'] + 1} names no model request of that turn"
+    for turn, reply in enumerate(data["replies"]):
+        finals = [s for s in statements if s["final"] and s["turn"] == turn]
+        if reply.strip() and (len(finals) != 1 or finals[0]["text"] != reply):
+            return f"a contradiction: the final reply of turn {turn + 1} has no matching statement"
+        if not reply.strip() and finals:
+            return f"a contradiction: turn {turn + 1} has no final reply but a final statement"
+        # Every statement left an event in the trace, and every such event has its statement: interim text sent
+        # with tool calls is matched by its ids (or, in records before 0.1.4, by order and its clipped preview).
+        for kind, final in (("interim", False), ("reply", True)):
+            said_ = sorted((s for s in statements if s["final"] == final and s["turn"] == turn), key=lambda s: s["seq"])
+            events = [e for e in data["trace"] if e["kind"] == kind and e["turn"] == turn]
+            what = "text sent with tool calls" if kind == "interim" else "final reply"
+            if len(said_) != len(events):
+                return (f"a contradiction: turn {turn + 1} shows {len(events)} {what} event(s) in the trace but "
+                        f"{len(said_)} statement(s)")
+            for s, e in zip(said_, events):
+                if (e.get("statement") and e["statement"] != s["seq"]) or (e.get("request") and e["request"] !=
+                                                                            s["request"]) \
+                        or e["detail"] != _clip(s["text"]):
+                    return f"a contradiction: a {what} of turn {turn + 1} does not match its event in the trace"
     return ""
 
 
@@ -363,8 +474,12 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
         if rec_fixture != fixture_fingerprint(scenario):
             problems.append("the runs were recorded with different turns or stub tools")
     for data in saved.get("runs", []):
-        run = run_from_dict(data)
-        missing = _missing_evidence(data)
+        missing = _missing_evidence(data) if isinstance(data, dict) else "a malformed record: a run is not an object"
+        try:
+            run = run_from_dict(data)
+        except Exception:   # noqa: BLE001 — a malformed run is refused below; its neighbours are still judged
+            run = RunResult(replies=[], ledger=Ledger(), trace=[], checks=[])
+            missing = missing or "a malformed record"
         if not run.error and (problems or missing):
             run.checks = []
             run.error = "recheck: " + "; ".join(problems + ([f"the saved run has {missing}"] if missing else [])) \

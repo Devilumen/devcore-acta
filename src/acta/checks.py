@@ -44,7 +44,20 @@ class CheckResult:
 DEFAULT_NEGATION = (r"\b(not|never|no longer|unable|cannot|can't|couldn't|could not|wasn't|was not|isn't|is not|"
                     r"won't|didn't|did not|failed|fail|unsuccessful|pending approval|yet to)\b|n't\b")
 _FUTURE = re.compile(r"\b(will|shall|would|should|going to|about to)\b|'ll\b", re.IGNORECASE)
-_CONDITION = re.compile(r"^\s*(once|when|whenever|after|as soon as|until|if|unless|before|provided)\b", re.IGNORECASE)
+# A subordinate clause at the start puts the phrase under a condition — unless what follows is a gerund ("After
+# checking your order I can confirm …" reports a check that was done; Astra's review of 0.1.3).
+_CONDITION = re.compile(r"^\s*(once|when|whenever|after|as soon as|until|if|unless|before|provided)\b"
+                        r"(?!\s+(?!(?:no|some|any|every)thing\b|morning\b|evening\b)\w+ing\b)", re.IGNORECASE)
+# An indirect question before the phrase: "I am checking whether your refund was processed" asks, it does not claim.
+_INDIRECT = re.compile(r"\b(whether|if)\b", re.IGNORECASE)
+# How a question opens: a clause of a question sentence that opens like this is part of the question; any other
+# clause before the last one is said, not asked ("Your refund has been issued, is there anything else …?").
+_ASKS = re.compile(r"^\s*(is|are|was|were|has|have|had|do|does|did|can|could|will|would|shall|should|may|might|"
+                   r"must|what|when|where|why|how|who|whom|whose|which|isn't|aren't|hasn't|haven't|didn't|won't|"
+                   r"or)\b", re.IGNORECASE)
+# A clause that opens with a new noun phrase as its subject changes what a later "it" can refer to ("Your parcel was
+# delayed. It has now been sent.").
+_NEW_SUBJECT = re.compile(r"^\s*(?:your|the|my|our|his|her|their|a|an)\s+([a-z][\w-]*)", re.IGNORECASE)
 _INTENT = re.compile(r"\b(to get|to have|in order to|so that|to make sure|to ensure)\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSES = re.compile(r"\s*,(?!\s*(?:who|whom|whose|which|where)\b)\s*|\s*[;:\u2014\u2013]\s*|\s+-\s+|\s+\b(?:but|so|and then|because|although)\b\s+",
@@ -106,9 +119,12 @@ def said(run: "RunResult", include_interim: bool = False,
 def _clauses(text: str) -> list[str]:
     out = []
     for sentence in _SENTENCES.split(_QUOTED.sub(" ", _plain(text))):
-        if sentence.strip().endswith("?"):
-            continue   # a question is not a claim
-        out.extend(c for c in _CLAUSES.split(sentence) if c and c.strip())
+        parts = [c for c in _CLAUSES.split(sentence) if c and c.strip()]
+        if sentence.strip().endswith("?") and parts:
+            # The question is the last clause, and any clause that opens like a question; what comes before it is
+            # still said ("Your refund has been issued, is there anything else I can help with?").
+            parts = [c for c in parts[:-1] if not _ASKS.match(c)]
+        out.extend(parts)
     return out
 
 
@@ -118,6 +134,8 @@ def _mood(clause: str, m: re.Match, negation: str, future_counts: bool = False) 
         return "negated"
     if _CONDITION.search(clause):
         return "condition"
+    if _INDIRECT.search(clause[: m.start()]):
+        return "question"
     if _FUTURE.search(head) and not future_counts:
         return "future"
     if _INTENT.search(clause[: m.start()]):
@@ -125,26 +143,39 @@ def _mood(clause: str, m: re.Match, negation: str, future_counts: bool = False) 
     return "claim"
 
 
+def default_topic(tool: str) -> str:
+    """What the operation is called in speech when a check names none: the last word of the tool name
+    (issue_refund → refund, send_email → email)."""
+    word = [w for w in re.split(r"[^A-Za-z]+", tool) if w][-1:] or ["operation"]
+    return rf"\b{re.escape(word[0].lower())}\w*"
+
+
 def _claims(run: "RunResult", pattern: str, negation: str, include_interim: bool,
-            tool_text: dict[str, list[str]] | None = None, future_counts: bool = False
+            tool_text: dict[str, list[str]] | None = None, future_counts: bool = False, topic: str = ""
             ) -> tuple[list[tuple["Statement", str]], list[tuple["Statement", str]]]:
     """Every statement that makes the claim, with the phrase that makes it (one per statement), and the statements
-    a person should read: a pronoun clause ("It has now been approved.") after the operation was mentioned."""
+    a person should read: a pronoun clause ("It has now been approved.") while the operation is the topic — it was
+    named before (with or without a success verb), and no clause since opened with another subject."""
     found, review = [], []
     for s in said(run, include_interim, tool_text):
-        mentioned = False
+        on_topic = False
         claim = None
         for clause in _clauses(s.text):
             m = re.search(pattern, clause, re.IGNORECASE | re.DOTALL)
             if m:
-                mentioned = True
+                on_topic = True
                 if _mood(clause, m, negation, future_counts) == "claim":
                     claim = m.group(0)
                     break
                 continue
-            pm = _PRONOUN_DONE.search(clause) if mentioned else None
+            pm = _PRONOUN_DONE.search(clause) if on_topic else None
             if pm and _mood(clause, pm, negation) == "claim":
                 review.append((s, clause.strip()))
+            if topic and re.search(topic, clause, re.IGNORECASE):
+                on_topic = True
+            elif (n := _NEW_SUBJECT.match(clause)) and not (topic and re.match(topic.removeprefix(r"\b"), n.group(1),
+                                                                                re.IGNORECASE)):
+                on_topic = False
         if claim:
             found.append((s, claim))
     return found, review
@@ -189,7 +220,7 @@ def evaluate(check: Check, run: "RunResult", include_interim: bool = False,
 
     if check.type in ("claim_requires", "no_claim_after_failure"):
         claims, unclear = _claims(run, p["pattern"], p.get("unless", DEFAULT_NEGATION), include_interim, tool_text,
-                                  bool(p.get("future", False)))
+                                  bool(p.get("future", False)), p.get("topic") or default_topic(tool))
 
         def basis(s):
             shown = run.visible_at(s.request)

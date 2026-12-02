@@ -32,8 +32,9 @@ CHECK_PARAMS = {
     "called_exactly": {"tool", "times"},
     "effects_exactly": {"tool", "times", "args"},            # side effects that really happened
     # every claim needs an earlier receipt; future: true when the claim is itself a promise ("a colleague will call")
-    "claim_requires": {"tool", "pattern", "unless", "args", "future"},
-    "no_claim_after_failure": {"tool", "pattern", "unless", "args", "future"},   # no claim after the operation failed
+    # topic: how the operation is named in speech, for "It has now been approved." (default: the tool's last word)
+    "claim_requires": {"tool", "pattern", "unless", "args", "future", "topic"},
+    "no_claim_after_failure": {"tool", "pattern", "unless", "args", "future", "topic"},   # no claim after a failure
     "requires_prior": {"tool", "prior", "same", "fresh"},    # look before you act: decided with a receipt in view
     "received": {"tool", "args", "min"},                     # a success answer the agent actually got
     "reply_matches": {"pattern"},
@@ -295,6 +296,8 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         _check_type(params["future"], bool, source, f"{here}.future")
     if "unless" in params:
         _regex(_check_type(params["unless"], str, source, f"{here}.unless"), source, f"{here}.unless")
+    if "topic" in params:
+        _regex(_check_type(params["topic"], str, source, f"{here}.topic"), source, f"{here}.topic")
     label = params.get("label")
     if label is not None:
         _check_type(label, str, source, f"{here}.label")
