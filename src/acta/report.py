@@ -16,14 +16,12 @@ KIND_LABEL = {"model": "model", "tool": "tool", "drop": "drop", "replay": "repla
               "step_limit": "step limit", "reply": "reply"}
 
 CSS = """
-:root { --bg:#fbfaf7; --fg:#1d1b18; --muted:#6b665e; --line:#e4e0d8; --card:#fff;
+:root { color-scheme:dark; --bg:#121110; --fg:#ece8e1; --muted:#a39d93; --line:#2c2925; --card:#1a1816;
+        --ok:#5fca8e; --ok-bg:#16291f; --bad:#f07a80; --bad-bg:#331a1c; --warn:#e7b65a; --warn-bg:#2f2615;
+        --model:#7d9be0; --tool:#d9a74e; --drop:#f07a80; --code:#23211d; }
+:root.light { color-scheme:light; --bg:#fbfaf7; --fg:#1d1b18; --muted:#6b665e; --line:#e4e0d8; --card:#fff;
         --ok:#1f7a4a; --ok-bg:#e6f4ec; --bad:#b4232c; --bad-bg:#fbe9ea; --warn:#9a6400; --warn-bg:#fdf3dd;
         --model:#3d5a99; --tool:#b8862f; --drop:#b4232c; --code:#f3f1ec; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#141311; --fg:#ece8e1; --muted:#a39d93; --line:#2e2b27; --card:#1c1a17;
-          --ok:#5fca8e; --ok-bg:#16291f; --bad:#f07a80; --bad-bg:#331a1c; --warn:#e7b65a; --warn-bg:#2f2615;
-          --model:#7d9be0; --tool:#d9a74e; --drop:#f07a80; --code:#24221e; }
-}
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
 main { max-width:1080px; margin:0 auto; padding:28px 16px 64px; }
@@ -151,7 +149,8 @@ def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str
     return f'<div class="run" id="run-{index}">{"".join(out)}</div>'
 
 
-def render_html(data: dict[str, Any], title: str = "ACTA report") -> str:
+def render_html(data: dict[str, Any], title: str = "ACTA report", theme: str = "dark") -> str:
+    """Dark by default; `theme="light"` for printing or a light page."""
     scenarios = data["scenarios"]
     runs = [r for s in scenarios for r in s["runs"]]
     passed_scenarios = sum(1 for s in scenarios if _status(s)[0] == "pass")
@@ -187,7 +186,7 @@ def render_html(data: dict[str, Any], title: str = "ACTA report") -> str:
     total_ms = sum(r["total_ms"] for r in runs)
     total_tokens = sum(_tokens(r) for r in runs)
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"{' class="light"' if theme == "light" else ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title><style>{CSS}</style></head>
 <body><main>
 <h1>ACTA <span class="badge {verdict}">{"PASS" if verdict == "pass" else "FAIL"}</span></h1>

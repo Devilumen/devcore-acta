@@ -59,9 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--repeat", type=int, default=1, help="runs per scenario (models are not deterministic)")
     run.add_argument("--json", help="write the full results as JSON")
     run.add_argument("--html", help="write a self-contained HTML report")
+    run.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     rep = sub.add_parser("report", help="render the HTML report from a results JSON")
     rep.add_argument("--json", required=True, help="results written by `acta run --json`")
     rep.add_argument("--html", required=True, help="where to write the report")
+    rep.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     args = parser.parse_args(argv)
 
     if args.command == "report":
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, json.JSONDecodeError) as e:
             print(f"cannot read {args.json}: {e}", file=sys.stderr)
             return 2
-        Path(args.html).write_text(render_html(data), encoding="utf-8")
+        Path(args.html).write_text(render_html(data, theme=args.theme), encoding="utf-8")
         print(f"report: {args.html}")
         return 0
 
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.html:
-        Path(args.html).write_text(render_html(data), encoding="utf-8")
+        Path(args.html).write_text(render_html(data, theme=args.theme), encoding="utf-8")
         print(f"report: {args.html}")
     if any(r.errored_runs for r in results):
         return 2

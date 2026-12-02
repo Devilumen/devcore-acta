@@ -70,6 +70,12 @@ class Report(unittest.TestCase):
         kinds = re.findall(r'class="wf-bar wf-(\w+)"', drop_section)
         self.assertEqual(kinds, ["model", "drop", "replay", "model", "tool", "model"])
 
+    def test_dark_by_default_light_only_on_request(self):
+        self.assertIn('<html lang="en"><head>', self.html)
+        self.assertIn("color-scheme:dark", self.html.split(":root.light")[0])
+        light = render_html(results_to_dict(self.results), theme="light")
+        self.assertIn('<html lang="en" class="light">', light)
+
     def test_an_endpoint_error_is_reported_as_error_not_fail(self):
         data = results_to_dict(self.results)
         data["scenarios"][0]["runs"] = [dict(data["scenarios"][0]["runs"][0], error="HTTP 500", passed=False, checks=[])]
