@@ -1,12 +1,6 @@
 <p align="center">
-  <img src="docs/logo.svg" width="110" alt="ACTA">
-</p>
-
-<h1 align="center">ACTA</h1>
-
-<p align="center">
-  <b>AI Agent Audit Framework</b><br>
-  <i>Audit actions. Not answers.</i>
+  <img src="docs/banner.jpg" width="420"
+       alt="ACTA — AI Agent Audit Framework. Audit actions. Not answers. Acta, non verba.">
 </p>
 
 <p align="center">

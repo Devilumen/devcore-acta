@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="ACTA">
-  <polygon points="60,6 106.8,33 106.8,87 60,114 13.2,87 13.2,33" fill="none" stroke="#C9A56A" stroke-width="4"
-           stroke-linejoin="round"/>
-  <path d="M34 90 L60 28 L86 90" fill="none" stroke="#C9A56A" stroke-width="6" stroke-linecap="round"
-        stroke-linejoin="round"/>
-  <path d="M48 70 L57 79 L74 60" fill="none" stroke="#C9A56A" stroke-width="5" stroke-linecap="round"
-        stroke-linejoin="round"/>
-</svg>
