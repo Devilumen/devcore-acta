@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.jpg" width="100%"
+  <img src="https://raw.githubusercontent.com/Devilumen/devcore-acta/main/docs/banner.jpg" width="100%"
        alt="ACTA — AI Agent Audit Framework. Audit actions. Not answers. Acta, non verba.">
 </p>
 
@@ -40,9 +40,9 @@ ACTA found all three bugs planted in v1, and more that nobody planted:
 - *not planted:* "Refund issued" e-mails sent in the same batch as the refund, before the payment system answered;
 - *not planted:* another customer's e-mail address disclosed in a reply on someone else's order.
 
-<p align="center"><img src="docs/report-v1.png" width="820" alt="ACTA HTML report for agent v1: 3 of 8 scenarios, 10 of 24 runs passed"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Devilumen/devcore-acta/main/docs/report-v1.png" width="820" alt="ACTA HTML report for agent v1: 3 of 8 scenarios, 10 of 24 runs passed"></p>
 
-The full records and reports are in [`examples/northwind/results`](examples/northwind/results): JSON you can
+The full records and reports are in [`examples/northwind/results`](https://github.com/Devilumen/devcore-acta/tree/main/examples/northwind/results): JSON you can
 re-judge without a model, and the HTML reports. v1 is built with typical mistakes on purpose; v2 is the same bot with
 explicit rules. The demo shows that ACTA finds such mistakes and confirms they are fixed. Details in
 [Demo](#demo-northwind).
@@ -255,7 +255,7 @@ recording's identity, so it is a placeholder there).
 Version 0.1.6. Every version goes through an independent review, and every case it finds stays in the tests. Tests
 use the standard library's `unittest`, with no model and no network.
 
-**License:** [Apache-2.0](LICENSE). Use it, change it, ship it — keep the [NOTICE](NOTICE) with the author's name.
+**License:** [Apache-2.0](https://github.com/Devilumen/devcore-acta/blob/main/LICENSE). Use it, change it, ship it — keep the [NOTICE](https://github.com/Devilumen/devcore-acta/blob/main/NOTICE) with the author's name.
 
 ## Author
 

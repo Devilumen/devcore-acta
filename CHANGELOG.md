@@ -13,6 +13,8 @@ in the tests.
   reply or a step limit ends its turn; a turn is replayed at most once. Statement events carry a checksum of the
   full text, so a changed text behind the same preview is caught.
 - Quotes: the agent rejecting the quoted words, or vouching for them itself, decides over who wrote them.
+- Packaging: first release on PyPI as `acta-audit` (`pip install acta-audit`), published from GitHub Actions with
+  Trusted Publishing; SPDX license metadata, project URLs, absolute links in the README so it renders on PyPI.
 
 ## 0.1.5
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,13 +10,32 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["pyyaml>=6"]
 authors = [{ name = "Devilumen" }]
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+keywords = [
+    "ai-agents", "llm", "evaluation", "audit", "testing", "tool-calling",
+    "agent-evaluation", "deterministic", "openai-compatible",
+]
 classifiers = [
-    "License :: OSI Approved :: Apache Software License",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Environment :: Console",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Testing",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Devilumen/devcore-acta"
+Repository = "https://github.com/Devilumen/devcore-acta"
+Issues = "https://github.com/Devilumen/devcore-acta/issues"
+Changelog = "https://github.com/Devilumen/devcore-acta/blob/main/CHANGELOG.md"
 
 [project.scripts]
 acta = "acta.cli:main"
