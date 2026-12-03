@@ -288,13 +288,13 @@ class IncompleteRecordsAreNotJudged(unittest.TestCase):
         saved["runs"][0]["statements"] = []
         r = recheck(s, agent(), saved)
         self.assertEqual(r.status, "inconclusive")
-        self.assertIn("has no matching statement", r.runs[0].error)
+        self.assertIn("has no matching statement", r.runs[0].reason)
 
     def test_other_contradictions_are_caught(self):
         def broken(change):
             s, saved = self.saved()
             change(saved["runs"][0])
-            return recheck(s, agent(), saved).runs[0].error
+            return recheck(s, agent(), saved).runs[0].reason
 
         self.assertIn("names no model request",
                       broken(lambda run: run["statements"][0].update(request=99)))
@@ -320,7 +320,7 @@ class TheWholeRecordMustAgree(unittest.TestCase):
 
     def judge(self, s, a, saved):
         r = recheck(s, a, saved)
-        return r.status, (r.runs[0].error if r.runs else "")
+        return r.status, (r.runs[0].reason if r.runs else "")
 
     # --- text sent with tool calls ---
     def interim(self):
@@ -377,7 +377,7 @@ class TheWholeRecordMustAgree(unittest.TestCase):
         del saved["runs"][0]["requests"][0]["id"]
         r = recheck(s, a, saved)
         self.assertEqual([x.verdict for x in r.runs], ["error", "fail"])
-        self.assertIn("requests[0].id is missing", r.runs[0].error)
+        self.assertIn("requests[0].id is missing", r.runs[0].reason)
         self.assertEqual(r.status, "fail")
 
 
@@ -395,7 +395,7 @@ class TurnEndingsAndTheLedgerMustAgree(unittest.TestCase):
 
     def status(self, s, a, saved):
         r = recheck(s, a, saved)
-        return r.status, (r.runs[0].error if r.runs else "")
+        return r.status, (r.runs[0].reason if r.runs else "")
 
     # --- every way a turn ends, recorded by the runner itself, keeps its result on recheck ---
     def test_every_ending_keeps_its_result(self):
@@ -481,7 +481,7 @@ class TurnEndingsAndTheLedgerMustAgree(unittest.TestCase):
             request["turn"] = 7
         r = recheck(s, a, saved)
         self.assertEqual([x.verdict for x in r.runs], ["error", "pass"])
-        self.assertIn("contradiction", r.runs[0].error)
+        self.assertIn("contradiction", r.runs[0].reason)
 
 
 CLAIM_A_ANY = [{"claim_requires": {"tool": "issue_refund", "pattern": r"refund.{0,10}issued"}}]
@@ -568,7 +568,7 @@ class OneTimeline(unittest.TestCase):
         st["text"] = long[:170] + " Not really."            # same 160-character preview, different full text
         from acta.runner import _clip
         self.assertEqual(_clip(st["text"]), _clip(long))
-        self.assertIn("does not match its event", recheck(s, a, saved).runs[0].error)
+        self.assertIn("does not match its event", recheck(s, a, saved).runs[0].reason)
 
     def test_a_final_reply_moved_to_an_earlier_request_is_not_judged(self):
         s, a, saved = self.saved([refund("A"), say("Refund issued.")])
@@ -715,16 +715,16 @@ class RecheckOnlyWhatWasRecorded(unittest.TestCase):
         other_stub = scenario([{"not_called": {"tool": "lookup_order"}}], tools={"lookup_order": {"fail_times": 1}})
         r = recheck(other_stub, agent(), saved)
         self.assertEqual(r.status, "inconclusive")
-        self.assertIn("different turns or stub tools", r.runs[0].error)
+        self.assertIn("different turns or stub tools", r.runs[0].reason)
         r = recheck(s, agent(max_steps=3), saved)
-        self.assertIn("different agent", r.runs[0].error)
+        self.assertIn("different agent", r.runs[0].reason)
 
     def test_a_scripted_recording_never_passes_for_a_live_endpoint(self):
         s, saved = self.recorded()
         live = agent(endpoint="http://localhost:9/v1")
         r = recheck(s, live, saved)
         self.assertEqual(r.status, "inconclusive")
-        self.assertIn("recorded with a scripted model", r.runs[0].error)
+        self.assertIn("recorded with a scripted model", r.runs[0].reason)
         # and a ScriptedModel passed through the Python API is recorded as scripted even under an http config
         recorded = run_scenario(live, s, model=ScriptedModel([say("ok")]))
         self.assertEqual(recorded.adapter, "scripted")
@@ -744,7 +744,7 @@ class RecheckOnlyWhatWasRecorded(unittest.TestCase):
                "runs": [{"error": "", "total_ms": 1.0, "replies": [""], "checks": [], "calls": [], "trace": []}]}
         r = recheck(s, agent(), old)
         self.assertEqual(r.status, "inconclusive")
-        self.assertIn("no fingerprints", r.runs[0].error)
+        self.assertIn("no fingerprints", r.runs[0].reason)
 
     def test_a_record_without_what_the_model_saw_is_not_judged(self):
         s, saved = self.recorded()
@@ -752,7 +752,7 @@ class RecheckOnlyWhatWasRecorded(unittest.TestCase):
             del run["requests"]
         r = recheck(s, agent(), saved)
         self.assertEqual(r.status, "inconclusive")
-        self.assertIn("no record of what the model saw", r.runs[0].error)
+        self.assertIn("no record of what the model saw", r.runs[0].reason)
 
     def test_fingerprints_hold_no_secret_and_ignore_judging_options(self):
         from acta.config import agent_fingerprint

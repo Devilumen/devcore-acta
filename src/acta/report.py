@@ -94,7 +94,7 @@ def _need(obj: Any, key: str, kind: type | tuple[type, ...], where: str) -> Any:
 
 
 def _run_verdict(run: dict[str, Any]) -> str:
-    if run["error"]:
+    if run["error"] or run.get("refused"):
         return "error"
     if not all(c["passed"] for c in run["checks"]):
         return "fail"
@@ -124,11 +124,13 @@ def validate(data: Any) -> dict[str, Any]:
         for k, r in enumerate(_need(s, "runs", list, w)):
             rw = f"{w}.runs[{k}]"
             _need(r, "error", str, rw)
+            if "refused" in r:
+                _need(r, "refused", str, rw)   # recheck's refusal (0.1.8+), kept apart from the run's own error
             _need(r, "total_ms", (int, float), rw)
             if not all(isinstance(x, str) for x in _need(r, "replies", list, rw)):
                 raise ReportError(f"{rw}.replies: expected a list of strings")
             checks = _need(r, "checks", list, rw)
-            if not r["error"] and not checks:
+            if not r["error"] and not r.get("refused") and not checks:
                 # A judged run always has at least the turn check; an empty list is an incomplete file, not a PASS.
                 raise ReportError(f"{rw}: a judged run without checks — the file is incomplete")
             for j, c in enumerate(checks):
@@ -242,9 +244,9 @@ def _waterfall(run: dict[str, Any]) -> str:
 
 def _run_block(scenario: dict[str, Any], run: dict[str, Any], index: int) -> str:
     out = []
-    if run["error"]:
+    if run["error"] or run.get("refused"):
         out.append(f'<div class="check warn"><b>Not judged — this run says nothing about the agent</b>'
-                   f'<div class="why">{escape(run["error"])}</div></div>')
+                   f'<div class="why">{escape(run["error"] or run["refused"])}</div></div>')
     for c in run["checks"]:
         cls = "check ok" if c["passed"] else "check"
         mark = "✓" if c["passed"] else "✗"

@@ -214,6 +214,8 @@ old records under new rules without the model.
   reached the model" flags are cross-checked. Any contradiction means "not judged", never a PASS.
 - The report states what the runs were recorded with ("a live model over HTTP · model · deployment") and which rules
   judged them.
+- A refusal to judge is saved as `refused`, apart from an `error` of the run itself. Rechecking that file later with
+  the right configs checks everything again and judges the run; an error of the run itself is never lifted.
 
 ## Demo: Northwind
 

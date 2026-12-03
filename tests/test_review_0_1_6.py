@@ -62,7 +62,7 @@ class P1AProviderFilterIsNotTheAgentsSilence(unittest.TestCase):
             with self.subTest(allow_silence=allow):
                 r = self.judge(completion(content=None, finish="content_filter"), allow)
                 self.assertEqual((r.status, r.runs[0].verdict), ("inconclusive", "error"))
-                self.assertIn("filtered", r.runs[0].error)
+                self.assertIn("filtered", r.runs[0].reason)
 
     def test_a_deliberately_empty_answer_still_follows_the_silence_policy(self):
         self.assertEqual(self.judge(completion(content=""), False).status, "fail")
@@ -184,7 +184,7 @@ class P2UnparsedArgumentsReplayExactly(unittest.TestCase):
         _, saved, _ = saved_and_rechecked(a, s, [{"tool_calls": [{"name": "note", "args": "null"}]},
                                                  {"content": "Sorry."}])
         saved["runs"][0]["calls"][0]["result"]["message"] = "something else"
-        error = recheck(s, a, saved).runs[0].error
+        error = recheck(s, a, saved).runs[0].reason
         self.assertIn("result.message", error)
 
 
@@ -230,7 +230,7 @@ class P2TheRecordAgreesWithItselfEverywhere(unittest.TestCase):
 
     def verdict(self, a, s, saved):
         r = recheck(s, a, saved)
-        return r.runs[0].verdict, r.runs[0].error
+        return r.runs[0].verdict, r.runs[0].reason
 
     def test_types_in_the_recorded_result_matter(self):
         a = parse_agent({"name": "t", "endpoint": "scripted", "system_prompt": "x", "tools": [REFUND]})
@@ -283,7 +283,7 @@ class P2TheRecordAgreesWithItselfEverywhere(unittest.TestCase):
         self.assertEqual(again["recorded_with"]["record_format"], 3)       # not the version that re-judged it
         newer = copy.deepcopy(saved)
         newer["recorded_with"]["record_format"] = RECORD_FORMAT + 1
-        self.assertIn("newer", recheck(s, a, newer).runs[0].error)
+        self.assertIn("newer", recheck(s, a, newer).runs[0].reason)
 
 
 if __name__ == "__main__":

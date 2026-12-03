@@ -26,7 +26,11 @@ in the tests.
 - `acta recheck` never rewrites the recording: the evidence of a re-judged run is saved exactly as it was read, so a
   flag an old record did not hold is not filled in, and any number of save-and-recheck cycles give the same verdicts
   (tested on a record written by the real 0.1.5 writer). Format 4 replays unparsed arguments from their exact text
-  only; the alternative spelling is tried for older formats alone.
+  only; the alternative spelling is tried for older formats alone. A call recorded with `raw: false` replays its
+  parsed object even when the tool has a real argument named `_raw`.
+- Recheck's refusal to judge a run (a changed agent, changed fixtures, missing evidence) is saved as `refused`, apart
+  from the run's own `error`. A later recheck checks the evidence again and can lift a refusal, never an error of the
+  run itself; older files that kept a refusal in `error` stay not judged.
 - Documentation: how verdicts combine and map to exit codes, that `acta report` does not check integrity, what the
   built-in client sends and that records are not anonymised.
 - CI: actions pinned to full commit SHAs; the built wheel and sdist are installed into clean environments and must

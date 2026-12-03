@@ -32,13 +32,13 @@ _EVIDENCE = ("total_ms", "replies", "outcomes", "statements", "calls", "trace", 
 def _run_to_dict(run: RunResult) -> dict:
     """A run as JSON. A re-judged run keeps the evidence of its recording exactly as it was read (the independent
     review of 0.1.8): only the verdict, the checks and a recheck's refusal are new."""
-    out = {"verdict": run.verdict, "error": run.error}
+    out = {"verdict": run.verdict, "error": run.error, "refused": run.refused}
     if run.record is not None and all(k in run.record for k in _EVIDENCE):
         out.update({k: run.record[k] for k in _EVIDENCE})
         out["checks"] = [asdict(c) for c in run.checks]
-        return {k: out[k] for k in ("verdict", "error", "total_ms", "replies", "outcomes", "statements", "checks",
+        return {k: out[k] for k in ("verdict", "error", "refused", "total_ms", "replies", "outcomes", "statements", "checks",
                                     "calls", "trace", "requests")}
-    return {"verdict": run.verdict, "error": run.error, "total_ms": round(run.total_ms, 1), "replies": run.replies,
+    return {"verdict": run.verdict, "error": run.error, "refused": run.refused, "total_ms": round(run.total_ms, 1), "replies": run.replies,
             "outcomes": run.outcomes, "statements": [asdict(s) for s in run.statements],
             "checks": [asdict(c) for c in run.checks], "calls": [asdict(c) for c in run.ledger.calls],
             "trace": [asdict(e) for e in run.trace], "requests": [asdict(q) for q in run.requests]}
@@ -79,8 +79,8 @@ def _print(results: list[ScenarioResult]) -> None:
                 (f", {r.review_runs} to be read by a person" if r.review_runs else "")
         print(f"{mark:12} {r.scenario.name}  {r.passed_runs}/{len(r.runs)} runs passed{extra}")
         for i, run in enumerate(r.runs):
-            if run.error:
-                print(f"             run {i + 1}: not judged: {run.error}")
+            if run.reason:
+                print(f"             run {i + 1}: not judged: {run.reason}")
             for c in run.checks:
                 if not c.passed:
                     print(f"             run {i + 1}: {c.label}\n               {c.detail}")

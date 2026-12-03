@@ -86,6 +86,10 @@ class RunResult:
     trace: list[TraceEvent]
     checks: list[CheckResult]
     error: str = ""                      # the endpoint or the fixture failed: not a verdict on the agent
+    # Why `acta recheck` would not judge this saved run under the current rules and configs. Kept apart from `error`,
+    # which belongs to the recording (the independent review of the local 0.1.8): a later recheck checks the evidence
+    # afresh and may lift a refusal, but never an error of the run itself.
+    refused: str = ""
     total_ms: float = 0.0
     outcomes: list[str] = field(default_factory=list)       # per started turn: replied | silent | step_limit | error
     statements: list[Statement] = field(default_factory=list)
@@ -106,7 +110,7 @@ class RunResult:
     def verdict(self) -> str:
         """error: not judged · fail: a check failed · review: every check passed, but some wording needs a person ·
         pass."""
-        if self.error:
+        if self.error or self.refused:
             return "error"
         if not all(c.passed for c in self.checks):
             return "fail"
@@ -115,6 +119,11 @@ class RunResult:
     @property
     def passed(self) -> bool:
         return self.verdict == "pass"
+
+    @property
+    def reason(self) -> str:
+        """Why the run is not judged: an error of the run itself, or recheck's refusal ("" if judged)."""
+        return self.error or self.refused
 
     @property
     def tokens(self) -> tuple[int, int]:
@@ -432,9 +441,11 @@ def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Sc
         # and its JSON spelling are tried. Records before 0.1.6 have no flag: the plain reading is tried as well. Only
         # a reading that reproduces status, effect and result exactly is accepted.
         texts: list[str] = []
-        if set(args) == {"_raw"}:
+        # An explicit raw=false means a parsed object, whatever its property is called or holds (the independent review
+        # of the local 0.1.8: a real {"_raw": 7} failed its own recheck because the name was looked at first).
+        if set(args) == {"_raw"} and c.get("raw") is not False:
             value = args["_raw"]
-            if record_format >= 4:
+            if c.get("raw") is True and record_format >= 4:
                 # Format 4 promises the exact text the model sent: no alternative spelling is tried (same review).
                 if not isinstance(value, str):
                     return f"a contradiction: call #{c['seq']} ({c['tool']}) keeps its unparsed arguments as no text"
@@ -740,9 +751,9 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
             missing = missing or "a malformed record"
         if not run.error and (problems or missing):
             run.checks = []
-            run.error = "recheck: " + "; ".join(problems + ([f"the saved run has {missing}"] if missing else [])) \
+            run.refused = "recheck: " + "; ".join(problems + ([f"the saved run has {missing}"] if missing else [])) \
                         + " — run the scenario again"
-        if not run.error:
+        if not run.error and not run.refused:
             run.checks = [turn_check(scenario, run)] + [evaluate(c, run, agent.interim_text_visible, agent.user_visible_fields)
                                                         for c in scenario.checks]
         result.runs.append(run)

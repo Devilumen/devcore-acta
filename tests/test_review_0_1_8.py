@@ -112,13 +112,76 @@ class P2Format4KeepsOnlyTheExactText(unittest.TestCase):
         self.assertEqual(recheck(self.s, self.a, parsed).runs[0].verdict, "error")
         not_text = copy.deepcopy(self.saved)
         not_text["runs"][0]["calls"][0]["args"] = {"_raw": None}
-        self.assertIn("as no text", recheck(self.s, self.a, not_text).runs[0].error)
+        self.assertIn("as no text", recheck(self.s, self.a, not_text).runs[0].reason)
 
     def test_older_formats_still_accept_the_parsed_spelling(self):
         parsed = copy.deepcopy(self.saved)
         parsed["recorded_with"]["record_format"] = 3
         parsed["runs"][0]["calls"][0]["args"] = {"_raw": "hello"}
         self.assertEqual(recheck(self.s, self.a, parsed).runs[0].verdict, "pass")
+
+
+class P2ARealArgumentNamedRawIsAnArgument(unittest.TestCase):
+    def tool(self, kind):
+        return {"name": "tag", "parameters": {"type": "object", "required": ["_raw"],
+                                              "properties": {"_raw": {"type": kind}}}}
+
+    def test_an_explicit_raw_false_replays_the_parsed_object_whatever_the_property_holds(self):
+        for kind, value in (("integer", 7), ("object", {"a": 1}), ("array", [1, 2]), ("null", None),
+                            ("string", "urgent")):
+            with self.subTest(kind=kind):
+                a = agent((self.tool(kind),))
+                s = scenario([{"effects_exactly": {"tool": "tag", "times": 1}}], names=("tag",))
+                r, saved, again = saved_and_rechecked(a, s, [{"tool_calls": [{"name": "tag", "args": {"_raw": value}}]},
+                                                             {"content": "Tagged."}])
+                call = saved["runs"][0]["calls"][0]
+                self.assertEqual((call["status"], call["effect"], call["raw"]), ("ok", True, False))
+                self.assertEqual((r.runs[0].verdict, again.runs[0].verdict), ("pass", "pass"))
+                resaved = results_to_dict([again])["scenarios"][0]
+                self.assertEqual(sum(c["effect"] for c in resaved["runs"][0]["calls"]), 1)
+                self.assertEqual(recheck(s, a, copy.deepcopy(resaved)).runs[0].verdict, "pass")
+
+
+class RecheckRefusalIsNotTheRunsError(unittest.TestCase):
+    def setUp(self):
+        self.a = agent((NOTE_TOOL,))
+        self.s = scenario([{"called": {"tool": "note"}}], names=("note",))
+        _, self.saved, _ = saved_and_rechecked(self.a, self.s, [{"tool_calls": [{"name": "note", "args": {"text": "x"}}]},
+                                                                {"content": "Noted."}])
+
+    def test_a_refusal_is_lifted_when_the_right_config_comes_back(self):
+        other = agent((NOTE_TOOL,), system_prompt="You are someone else.")
+        refused = recheck(self.s, other, copy.deepcopy(self.saved))
+        self.assertEqual((refused.runs[0].verdict, refused.runs[0].error), ("error", ""))
+        self.assertIn("different agent", refused.runs[0].refused)
+        derived = results_to_dict([refused])["scenarios"][0]
+        self.assertEqual((derived["runs"][0]["error"], derived["runs"][0]["verdict"]), ("", "error"))
+        self.assertIn("different agent", derived["runs"][0]["refused"])
+        self.assertEqual(recheck(self.s, self.a, copy.deepcopy(derived)).runs[0].verdict, "pass")
+
+    def test_an_error_of_the_run_itself_is_never_lifted(self):
+        s = scenario([{"called": {"tool": "note"}}], names=("note",))
+        r = run_scenario(self.a, s, model=Payloads([{"choices": [{"message": {}}]}]))
+        saved = results_to_dict([r])["scenarios"][0]
+        again = recheck(s, self.a, copy.deepcopy(saved))
+        self.assertEqual((again.runs[0].verdict, again.runs[0].refused), ("error", ""))
+        self.assertIn("neither text nor tool calls", again.runs[0].error)
+
+    def test_an_older_file_with_a_refusal_in_its_error_stays_not_judged(self):
+        legacy = copy.deepcopy(self.saved)
+        legacy["runs"][0]["error"] = "recheck: the runs were recorded with a different agent — run the scenario again"
+        legacy["runs"][0]["checks"] = []
+        legacy["runs"][0].pop("refused", None)
+        self.assertEqual(recheck(self.s, self.a, legacy).runs[0].verdict, "error")
+
+    def test_the_report_shows_a_refusal_as_not_judged(self):
+        from acta.report import render_html, validate
+        other = agent((NOTE_TOOL,), system_prompt="You are someone else.")
+        data = results_to_dict([recheck(self.s, other, copy.deepcopy(self.saved))])
+        validate(json.loads(json.dumps(data)))
+        html = render_html(data)
+        self.assertIn("Not judged", html)
+        self.assertIn("different agent", html)
 
 
 if __name__ == "__main__":
