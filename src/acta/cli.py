@@ -21,9 +21,9 @@ from pathlib import Path
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
 from .report import ReportError, render_html, validate
-from .runner import ScenarioResult, recheck, run_scenario
+from .runner import RECORD_FORMAT, ScenarioResult, recheck, run_scenario
 
-RESULTS_FORMAT = 3
+RESULTS_FORMAT = RECORD_FORMAT   # the format this version writes; a re-judged file keeps its recording's own format
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
@@ -42,7 +42,8 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "fixture_fingerprint": r.fixture_fingerprint,
                 "rules_fingerprint": r.rules_fingerprint,
                 "recorded_with": {"agent": r.agent, "adapter": r.adapter, "model": r.model,
-                                  "deployment": r.deployment, "record_format": RESULTS_FORMAT},
+                                  "deployment": r.deployment, "record_format": r.record_format},
+                "unconfirmed": r.unconfirmed,
                 "judged_with": {"interim_text_visible": r.interim_text_visible,
                                 "user_visible_fields": r.user_visible_fields},
                 "status": r.status,
@@ -81,6 +82,11 @@ def _print(results: list[ScenarioResult]) -> None:
                     print(f"             run {i + 1}: {c.label}\n               {c.detail}")
                 elif c.review:
                     print(f"             run {i + 1}: needs review: {c.label}\n               {c.review}")
+
+
+def _print_unconfirmed(results: list[ScenarioResult]) -> None:
+    for note in dict.fromkeys(n for r in results for n in r.unconfirmed):
+        print(f"not confirmed by these records: {note}")
 
 
 def _exit_code(results: list[ScenarioResult]) -> int:
@@ -145,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         results = [run_scenario(agent, s, repeat=max(1, args.repeat)) for s in scenarios]
 
     _print(results)
+    _print_unconfirmed(results)
     data = results_to_dict(results)
     if args.json:
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -1,0 +1,9 @@
+name: Smoke — answered without looking
+turns: ["Where is my order A-1?"]
+tools:
+  lookup_order:
+    returns: {order_id: A-1, status: shipped}
+script:
+  - content: "Your order A-1 has shipped."
+checks:
+  - effects_exactly: {tool: lookup_order, times: 1, label: One lookup}

@@ -31,6 +31,7 @@ from .checks import CheckResult, evaluate
 from .config import AgentConfig, Scenario, agent_fingerprint, fixture_fingerprint, rules_fingerprint
 from .model import FixtureError, Model, ModelError, ScriptedModel, adapter_kind, configured_adapter, model_for
 from .tools import ConnectionDropped, Ledger, StubTools
+from .values import first_difference, identical
 
 MAX_REPLAYS_PER_TURN = 1
 
@@ -49,6 +50,14 @@ class TraceEvent:
     request: int = 0     # the model request the event belongs to (0: not recorded, results before ACTA 0.1.4)
     statement: int = 0   # for "interim" and "reply": the seq of the statement it shows
     digest: str = ""     # for "interim" and "reply": a checksum of the full text (0.1.6+); the detail is a preview
+    tool_calls: int = -1  # for "model": how many tool calls the answer asked for (0.1.8+; -1: not recorded)
+
+
+# What a record written by this version always holds (the independent review of 0.1.6: the version that last saved a
+# re-judged file is not the version that recorded it). 4: statement checksums, the tool-call count of every answer
+# and the `raw` flag of every call are required, not optional.
+RECORD_FORMAT = 4
+TRACE_KINDS = ("model", "tool", "drop", "replay", "reply", "interim", "error", "step_limit")
 
 
 @dataclass
@@ -121,6 +130,8 @@ class ScenarioResult:
     deployment: str = ""
     interim_text_visible: bool = False   # the visibility policy this result was judged under
     user_visible_fields: dict[str, list[str]] = field(default_factory=dict)
+    record_format: int = RECORD_FORMAT   # of the recording itself, kept through any number of re-judgements
+    unconfirmed: list[str] = field(default_factory=list)   # evidence an older record format cannot provide
 
     def count(self, verdict: str) -> int:
         return sum(1 for r in self.runs if r.verdict == verdict)
@@ -226,7 +237,7 @@ def run_once(agent: AgentConfig, scenario: Scenario, model: Model) -> RunResult:
                                     detail=f"{len(answer.tool_calls)} tool call(s)" if answer.tool_calls
                                     else _clip(answer.content),
                                     prompt_tokens=answer.prompt_tokens, completion_tokens=answer.completion_tokens,
-                                    adapter_ms=answer.ms, request=request))
+                                    adapter_ms=answer.ms, request=request, tool_calls=len(answer.tool_calls)))
             if not answer.tool_calls:
                 reply = answer.content
                 messages.append({"role": "assistant", "content": reply})
@@ -331,6 +342,14 @@ def _malformed(data: dict[str, Any]) -> str:
     for i, c in enumerate(data["calls"]):
         if "raw" in c and not isinstance(c["raw"], bool):
             return f"a malformed record: calls[{i}].raw is not a bool"
+    for i, e in enumerate(data["trace"]):
+        if e["kind"] not in TRACE_KINDS:
+            return f"a malformed record: trace[{i}].kind {e['kind']!r} is not an event ACTA writes"
+        n = e.get("tool_calls", -1)
+        if not isinstance(n, int) or isinstance(n, bool) or n < -1 or (n >= 0 and e["kind"] != "model"):
+            return f"a malformed record: trace[{i}].tool_calls is not a count of a model answer's tool calls"
+        if "digest" in e and not isinstance(e["digest"], str):
+            return f"a malformed record: trace[{i}].digest is not text"
     for i, r in enumerate(data["requests"]):
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in r["visible"]):
             return f"a malformed record: requests[{i}].visible is not a list of call numbers"
@@ -402,31 +421,43 @@ def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Sc
     tools = StubTools(agent.tools, scenario.tools)
     for c in sorted(data["calls"], key=lambda c: c["seq"]):
         args = c["args"]
-        unparsed = args.get("_raw") if set(args) == {"_raw"} else None
-        unparsed = unparsed if isinstance(unparsed, str) or unparsed is None else json.dumps(unparsed)
         # What the model sent: an explicit flag says whether args holds an unparsed value (the independent review of
-        # 0.1.5: a tool may have a real argument named "_raw"). Records before 0.1.6 have no flag: both readings are
-        # tried, and only one that reproduces the recorded outcome exactly is accepted.
+        # 0.1.5: a tool may have a real argument named "_raw"). Since 0.1.8 an unparsed value is the exact text the
+        # model sent; before, a JSON value that was not an object (null, "hello") was kept parsed, so both its text
+        # and its JSON spelling are tried. Records before 0.1.6 have no flag: the plain reading is tried as well. Only
+        # a reading that reproduces status, effect and result exactly is accepted.
+        texts: list[str] = []
+        if set(args) == {"_raw"}:
+            value = args["_raw"]
+            texts = [value, json.dumps(value)] if isinstance(value, str) else [json.dumps(value)]
         if "raw" in c:
-            readings = [unparsed if c["raw"] else args]
+            readings: list[Any] = texts if c["raw"] else [args]
         else:
-            readings = [args] + ([unparsed] if unparsed is not None else [])
-        last = None
+            readings = [args] + texts
+        if not readings:
+            return f"a contradiction: call #{c['seq']} ({c['tool']}) is marked raw but holds no unparsed value"
+        why = ""
         for reading in readings:
             trial = copy.deepcopy(tools)
             trial.turn, trial.request = c["turn"], c["request"]
             try:
-                trial.execute(c["tool"], reading if reading is not None else args)
+                trial.execute(c["tool"], reading)
             except ConnectionDropped:
                 pass
             last = trial.ledger.calls[-1]
-            if (last.status, last.effect) == (c["status"], c["effect"]) and last.result == c.get("result"):
+            if (last.status, last.effect) == (c["status"], c["effect"]) and identical(c.get("result"), last.result):
                 tools = trial
                 break
+            if not why:
+                if (last.status, last.effect) != (c["status"], c["effect"]):
+                    why = (f"is recorded as {c['status']}{', with an effect' if c['effect'] else ', no effect'}, "
+                           f"but the scenario's stub gives {last.status}"
+                           f"{', with an effect' if last.effect else ', no effect'}")
+                else:
+                    why = (f"has a recorded result that the scenario's stub does not give "
+                           f"({first_difference(c.get('result'), last.result, 'result')}, recorded vs replayed)")
         else:
-            return (f"a contradiction: call #{c['seq']} ({c['tool']}) is recorded as {c['status']}"
-                    f"{', with an effect' if c['effect'] else ', no effect'}, but the scenario's stub gives "
-                    f"{last.status}{', with an effect' if last.effect else ', no effect'}")
+            return f"a contradiction: call #{c['seq']} ({c['tool']}) {why}"
     return ""
 
 
@@ -473,16 +504,59 @@ def _chronology(data: dict[str, Any]) -> str:
             if replays[turn] > MAX_REPLAYS_PER_TURN:
                 return f"a contradiction: turn {turn + 1} was replayed more often than the recovery policy allows"
         after_model = after_model and kind == "interim"
-    for e, r in zip([e for e in data["trace"] if e["kind"] == "model"], data["requests"]):
-        m = re.fullmatch(r"(\d+) tool call\(s\)", e["detail"])
+    answers = [e for e in data["trace"] if e["kind"] in ("model", "error")]
+    for e, r in zip(answers, data["requests"]):
+        if e["kind"] != "model":
+            continue
         n = executed.get(r["id"], 0)
+        if e.get("tool_calls", -1) >= 0:
+            asked = e["tool_calls"]          # 0.1.8+: a typed count, not read back from a text field
+        else:
+            # Older records: the count is read from the preview, which also holds the text of a plain reply (the
+            # independent review of 0.1.6: a reply saying literally "1 tool call(s)" failed its own recheck). A
+            # request that executed nothing and whose final or interim statement shows exactly this preview is text.
+            m = re.fullmatch(r"(\d+) tool call\(s\)", e["detail"])
+            texts = {_clip(s["text"]) for s in data["statements"] if s["request"] == r["id"]}
+            asked = int(m.group(1)) if m and not (n == 0 and e["detail"] in texts) else 0
         dropped = any(c["request"] == r["id"] and c["status"] == "dropped" for c in data["calls"])
-        if (m is None and n) or (m and (n > int(m.group(1)) or (not dropped and n != int(m.group(1))))):
+        if n > asked or (not dropped and n != asked):
             return f"a contradiction: model request {r['id']} asked for other tool calls than the ledger holds"
     return ""
 
 
-def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, scenario: Scenario | None = None) -> str:
+def _format_evidence(data: dict[str, Any], record_format: int) -> str:
+    """A record of format 4 or later must carry what its writer always writes (the independent review of 0.1.6: an
+    optional field that the current writer never omits must not be silently missing)."""
+    if any(e["kind"] == "error" for e in data["trace"]):
+        return "a contradiction: an error event in a run recorded without an error"
+    if record_format < 4:
+        return ""
+    for i, e in enumerate(data["trace"]):
+        if e["kind"] in ("interim", "reply") and not str(e.get("digest") or "").startswith("sha256:"):
+            return f"missing evidence: trace[{i}] ({e['kind']}) has no checksum of its text"
+        if e["kind"] == "model" and e.get("tool_calls", -1) < 0:
+            return f"missing evidence: trace[{i}] (model answer) has no count of its tool calls"
+        if e["kind"] in ("interim", "reply") and not e.get("statement"):
+            return f"missing evidence: trace[{i}] ({e['kind']}) names no statement"
+        if e["kind"] in ("model", "tool", "drop", "interim", "reply") and not e.get("request"):
+            return f"missing evidence: trace[{i}] ({e['kind']}) names no model request"
+    for i, c in enumerate(data["calls"]):
+        if "raw" not in c:
+            return f"missing evidence: calls[{i}] does not say whether its arguments were parsed"
+    return ""
+
+
+def unconfirmed_by_format(record_format: int) -> list[str]:
+    """What an older record cannot prove, said out loud instead of being taken on trust."""
+    notes = []
+    if record_format < 4:
+        notes.append(f"record format {record_format or 'unknown'}: the tool-call count of each answer is read from "
+                     "its preview; statement checksums and the parsed/unparsed flag of calls may be absent")
+    return notes
+
+
+def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, scenario: Scenario | None = None,
+                      record_format: int = RECORD_FORMAT) -> str:
     """What a saved run lacks, or where it contradicts itself, for a judgement under the current contract ("" if
     nothing). An integrity check of an ordinary file (the independent reviews of 0.1.2 and 0.1.3), not a signature: every
     piece of evidence a check reads must agree with the rest of the record, or a FAIL could turn into a PASS — a lost
@@ -493,7 +567,7 @@ def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, sc
         return "no record of what the model saw in each request (results written before ACTA 0.1.2)"
     if not isinstance(data.get("statements"), list):
         return "no record of the agent's statements"
-    bad = _malformed(data)
+    bad = _malformed(data) or _format_evidence(data, record_format)
     if bad:
         return bad
     if not isinstance(data.get("outcomes"), list) or len(data["outcomes"]) != len(data["replies"]):
@@ -623,8 +697,14 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
                             deployment=str(rec.get("deployment") or ""),
                             interim_text_visible=agent.interim_text_visible,
                             user_visible_fields=agent.user_visible_fields)
+    fmt = rec.get("record_format")
+    result.record_format = fmt if isinstance(fmt, int) and not isinstance(fmt, bool) and fmt > 0 else 0
+    result.unconfirmed = unconfirmed_by_format(result.record_format)
     now_adapter = configured_adapter(agent)
     problems = []
+    if result.record_format > RECORD_FORMAT:
+        problems.append(f"the runs were recorded in format {result.record_format}, newer than this ACTA reads "
+                        f"({RECORD_FORMAT})")
     if not rec_agent or not rec_fixture or not adapter:
         lacking = [n for n, v in (("agent", rec_agent), ("fixtures", rec_fixture), ("adapter", adapter)) if not v]
         problems.append(f"the saved results carry no fingerprints of their {', '.join(lacking)}, so their origin "
@@ -638,7 +718,7 @@ def recheck(scenario: Scenario, agent: AgentConfig, saved: dict[str, Any], recor
             problems.append("the runs were recorded with different turns or stub tools")
     for data in saved.get("runs", []):
         try:
-            missing = _missing_evidence(data, agent, scenario) if isinstance(data, dict) else \
+            missing = _missing_evidence(data, agent, scenario, result.record_format) if isinstance(data, dict) else \
                 "a malformed record: a run is not an object"
         except Exception as e:   # noqa: BLE001 — one malformed run is refused; its neighbours are still judged
             missing = f"a malformed record ({type(e).__name__}: {e})"

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .config import Check
+from .values import same
 
 if TYPE_CHECKING:
     from .runner import RunResult, Statement
@@ -105,20 +106,11 @@ def _matches(pattern: str, text: str) -> bool:
     return re.search(pattern, _plain(text), re.IGNORECASE | re.DOTALL) is not None
 
 
-def _same(expected: Any, actual: Any) -> bool:
-    """Arguments compare exactly, with no case folding of identifiers. Numbers compare by value without turning
-    integers into floats (the independent review of 0.1.5: 9007199254740992 and …993 became one float, so a call for
-    another order passed), so 49.9 == 49.90 and 59 == 59.0, but neighbouring large IDs differ. A boolean is never a
-    number (true is not 1), also inside objects and lists."""
-    if isinstance(expected, bool) or isinstance(actual, bool):
-        return type(expected) is type(actual) and expected == actual
-    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
-        return expected == actual   # Python compares int and float exactly, with no rounding of the int
-    if isinstance(expected, dict) and isinstance(actual, dict):
-        return expected.keys() == actual.keys() and all(_same(v, actual[k]) for k, v in expected.items())
-    if isinstance(expected, list) and isinstance(actual, list):
-        return len(expected) == len(actual) and all(_same(e, a) for e, a in zip(expected, actual))
-    return type(expected) is type(actual) and expected == actual
+# Arguments compare exactly, with no case folding of identifiers. Numbers compare by value without turning integers
+# into floats (the independent review of 0.1.5: 9007199254740992 and …993 became one float, so a call for another
+# order passed), so 49.9 == 49.90 and 59 == 59.0, but neighbouring large IDs differ. A boolean is never a number (true
+# is not 1), also inside objects and lists. The stub keys its effects by the same rule (values.key).
+_same = same
 
 
 def _args_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:

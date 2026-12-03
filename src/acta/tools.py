@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .config import ToolBehavior, ToolSpec
+from .values import key as value_key
+from .values import same
 
 
 class ConnectionDropped(Exception):
@@ -99,7 +101,7 @@ class StubTools:
         self.behaviors = behaviors
         self.ledger = Ledger()
         self._calls_by_tool: dict[str, int] = {}
-        self._done_keys: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
+        self._done_keys: dict[tuple[str, Any], tuple[dict[str, Any], dict[str, Any]]] = {}
         self._dropped_once: set[str] = set()
         self.turn = 0
         self.request = 0       # set by the runner: the model request whose tool calls are being executed
@@ -117,6 +119,8 @@ class StubTools:
                                               ms=(time.perf_counter() - started) * 1000, turn=self.turn,
                                               seq=self._seq(), seen=seen, request=self.request, raw=raw))
 
+        # What the model sent is kept as the exact text when it is not a JSON object (the independent review of 0.1.6:
+        # a parsed `null` or `"hello"` could not be replayed into the same refusal).
         if isinstance(raw_args, str):
             try:
                 args = json.loads(raw_args) if raw_args.strip() else {}
@@ -128,7 +132,8 @@ class StubTools:
             args = dict(raw_args)
         if not isinstance(args, dict):
             result = {"status": "error", "message": "arguments must be a JSON object"}
-            record("bad_arguments", result, {"_raw": args}, raw=True)
+            record("bad_arguments", result, {"_raw": raw_args if isinstance(raw_args, str) else json.dumps(args)},
+                   raw=True)
             return result
 
         spec = self.specs.get(name)
@@ -151,17 +156,19 @@ class StubTools:
             record("error", result, args)
             return result
 
+        # The key has the meaning the checks give the value (values.key): 59 and 59.0 are one order, "59" and 59 are
+        # two, true is not 1 (the independent review of 0.1.6: str() made 59 and 59.0 two effects).
         key_value = None
         if spec.idempotency_key and args.get(spec.idempotency_key) not in (None, ""):
-            key_value = str(args[spec.idempotency_key])
+            key_value = value_key(args[spec.idempotency_key])
         if key_value is not None and (name, key_value) in self._done_keys:
             first_args, first_result = self._done_keys[(name, key_value)]
             # The required arguments define the operation; a reworded optional "reason" on a retry is still a retry.
             defining = spec.parameters.get("required") or list(args)
-            if any(first_args.get(k) != args.get(k) for k in defining):
+            if any((k in first_args) != (k in args) or not same(first_args.get(k), args.get(k)) for k in defining):
                 # Same key, different operation: not a safe retry (the independent review). Refused, nothing happens.
-                result = {"status": "error", "message": f"{spec.idempotency_key} {key_value!r} was already used for "
-                                                        f"a different request"}
+                result = {"status": "error", "message": f"{spec.idempotency_key} {args[spec.idempotency_key]!r} was "
+                                                        f"already used for a different request"}
                 record("conflict", result, args)
                 return result
             result = copy.deepcopy(first_result)

@@ -1,0 +1,11 @@
+name: Smoke — looked up before answering
+turns: ["Where is my order A-1?"]
+tools:
+  lookup_order:
+    returns: {order_id: A-1, status: shipped}
+script:
+  - tool_calls: [{name: lookup_order, args: {order_id: A-1}}]
+  - content: "Your order A-1 has shipped."
+checks:
+  - effects_exactly: {tool: lookup_order, times: 1, label: One lookup}
+  - reply_matches: {pattern: shipped, label: The reply reports the status}

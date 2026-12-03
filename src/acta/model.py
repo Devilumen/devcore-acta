@@ -54,6 +54,19 @@ def tool_schema(spec: ToolSpec) -> dict[str, Any]:
             "function": {"name": spec.name, "description": spec.description, "parameters": spec.parameters}}
 
 
+# How an answer may end and still be the agent's own complete answer. Anything else — cut off, filtered by the
+# provider, aborted, or a value we do not know — is not judged (the independent review of 0.1.6: a reply filtered by
+# the provider was taken for the agent's silence and gave FAIL or PASS depending on the silence policy).
+COMPLETE_ENDINGS = (None, "stop", "tool_calls", "function_call", "eos")
+
+
+def _count(value: Any) -> int:
+    """Token statistics are for display only: a malformed number becomes 0, it never aborts the evaluation."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value < 0:
+        return 0
+    return int(value) if value < 2**63 else 0
+
+
 def parse_completion(payload: Any, url: str = "the endpoint") -> ModelReply:
     """Validates the shape of a chat completion; anything ambiguous is a ModelError, not a guess."""
     if not isinstance(payload, dict) or not isinstance(payload.get("choices"), list) or not payload["choices"]:
@@ -61,15 +74,31 @@ def parse_completion(payload: Any, url: str = "the endpoint") -> ModelReply:
     choice = payload["choices"][0]
     if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
         raise ModelError(f"chat completion from {url} has no message object")
-    if choice.get("finish_reason") == "length":
+    ending = choice.get("finish_reason")
+    if ending == "length":
         raise ModelError(f"the answer from {url} was cut off by the length limit (finish_reason=length)")
+    if ending == "content_filter":
+        raise ModelError(f"the provider at {url} filtered the answer (finish_reason=content_filter): the agent's "
+                         "behaviour cannot be judged")
+    if ending not in COMPLETE_ENDINGS:
+        raise ModelError(f"the answer from {url} did not end normally (finish_reason={ending!r})")
     message = choice["message"]
+    if message.get("role") not in (None, "assistant"):
+        raise ModelError(f"the message from {url} is not the assistant's (role={message.get('role')!r})")
+    refusal = message.get("refusal")
+    if refusal is not None and not isinstance(refusal, str):
+        raise ModelError(f"the refusal field from {url} is not text")
+    if refusal and refusal.strip():
+        raise ModelError(f"the provider at {url} returned a refusal instead of a message: the agent's behaviour "
+                         "cannot be judged")
     content = message.get("content")
     if content is not None and not isinstance(content, str):
         raise ModelError(f"message content from {url} is not text")
     raw_calls = message.get("tool_calls") or []
     if not isinstance(raw_calls, list):
         raise ModelError(f"tool_calls from {url} is not a list")
+    if ending in ("tool_calls", "function_call") and not raw_calls:
+        raise ModelError(f"the answer from {url} ended for tool calls (finish_reason={ending}) but has none")
     calls, ids = [], set()
     for i, c in enumerate(raw_calls):
         fn = c.get("function") if isinstance(c, dict) else None
@@ -87,8 +116,19 @@ def parse_completion(payload: Any, url: str = "the endpoint") -> ModelReply:
         calls.append(ToolRequest(id=call_id, name=fn["name"], arguments=args if isinstance(args, str) else json.dumps(args)))
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     return ModelReply(content=content or "", tool_calls=calls,
-                      prompt_tokens=int(usage.get("prompt_tokens") or 0),
-                      completion_tokens=int(usage.get("completion_tokens") or 0))
+                      prompt_tokens=_count(usage.get("prompt_tokens")),
+                      completion_tokens=_count(usage.get("completion_tokens")))
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """The built-in client talks to the configured endpoint only: a redirect is refused before any request goes
+    elsewhere, so neither the conversation nor the API key follows it to another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401, ANN001
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects)
 
 
 class OpenAIChatModel:
@@ -107,9 +147,13 @@ class OpenAIChatModel:
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers, method="POST")
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=self.agent.timeout_s) as response:
+            with _OPENER.open(request, timeout=self.agent.timeout_s) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                e.close()
+                raise ModelError(f"HTTP {e.code} from {self.url}: a redirect, refused — set the final address as the "
+                                 "endpoint") from e
             detail = e.read(300).decode("utf-8", "replace")
             e.close()
             raise ModelError(f"HTTP {e.code} from {self.url}: {detail}") from e

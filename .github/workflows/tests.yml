@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned to full commit SHAs (the tag is in the comment).
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -16,8 +18,8 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
@@ -26,3 +28,27 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
         run: acta --help
+
+  package:
+    # The package as users get it: build the wheel and the sdist, install each into a clean venv and run the
+    # scripted acceptance scenarios from outside the source tree.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          pip install build twine
+          python -m build
+          twine check --strict dist/*
+      - name: Accept the built wheel and sdist
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          for kind in whl tar.gz; do
+            venv="$RUNNER_TEMP/accept-${kind%%.*}"
+            python -m venv "$venv"
+            "$venv/bin/pip" install -q dist/*.$kind
+            (cd "$RUNNER_TEMP" && PATH="$venv/bin:$PATH" bash "$GITHUB_WORKSPACE/examples/smoke/check.sh" "$version")
+          done

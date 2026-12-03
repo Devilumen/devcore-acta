@@ -1,0 +1,12 @@
+# Acceptance check of an installed package (CI and releases): a scripted agent, no model, no network.
+name: smoke-agent
+endpoint: scripted
+system_prompt: You answer questions about orders.
+tools:
+  - name: lookup_order
+    description: Find an order by its number.
+    parameters:
+      type: object
+      properties:
+        order_id: {type: string}
+      required: [order_id]

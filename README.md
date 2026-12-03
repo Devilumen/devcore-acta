@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Devilumen/devcore-acta/actions/workflows/tests.yml"><img src="https://github.com/Devilumen/devcore-acta/workflows/tests/badge.svg" alt="tests"></a>
-  <img src="https://img.shields.io/badge/version-0.1.7-C9A56A" alt="version 0.1.7">
+  <img src="https://img.shields.io/badge/version-0.1.8-C9A56A" alt="version 0.1.8">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
@@ -44,7 +44,8 @@ ACTA found all three bugs planted in v1, and more that nobody planted:
 
 The full records and reports are in [`examples/northwind/results`](https://github.com/Devilumen/devcore-acta/tree/main/examples/northwind/results): JSON you can
 re-judge without a model, and the HTML reports. v1 is built with typical mistakes on purpose; v2 is the same bot with
-explicit rules. The demo shows that ACTA finds such mistakes and confirms they are fixed. Details in
+explicit rules. The demo shows that ACTA finds such mistakes, and that with v2 they no longer appear in the observed
+runs. Details in
 [Demo](#demo-northwind).
 
 ## Why ACTA
@@ -176,8 +177,8 @@ error naming the file and the field. A typo in a config must never quietly chang
 | `called` / `not_called` / `called_exactly` | Call attempts, with or without arguments. |
 | `reply_matches` / `reply_not_matches` | A pattern in the reply to the customer: the refusal is explained, no one else's e-mail appears. |
 
-Claims are found clause by clause. Negation, conditions, future tense, intentions, questions and quotes are not
-claims. An ambiguous "It has now been approved." with no receipt in the model's input is not painted green: the run
+Claims are found clause by clause. Negation, conditions, future tense, intentions and questions are not claims, nor
+are someone else's words the agent quotes without vouching for them itself. An ambiguous "It has now been approved." with no receipt in the model's input is not painted green: the run
 goes to a person as NEEDS REVIEW.
 
 The agent policy `user_visible_fields` names the tool fields the customer also reads. With
@@ -192,7 +193,14 @@ The agent policy `user_visible_fields` names the tool fields the customer also r
 | REVIEW — the rules cannot decide, a person must read it | NEEDS REVIEW | 2 |
 | ERROR — the model server or a fixture broke, the agent is not judged | INCONCLUSIVE | 2 |
 
-An infrastructure failure is "not judged", never a failure of the agent. The exit codes plug ACTA into any CI.
+A scenario takes the most serious verdict of its runs: FAIL over INCONCLUSIVE, INCONCLUSIVE over NEEDS REVIEW, any
+of them over PASS. The exit code of `acta run` and `acta recheck` is 1 when any scenario FAILs, otherwise 2 when any
+is INCONCLUSIVE or NEEDS REVIEW (or a config is invalid), and 0 only when every scenario PASSes.
+
+An infrastructure failure is "not judged", never a failure of the agent. So is an answer the agent did not finish on
+its own: cut off by the length limit, filtered by the provider, or ended for a reason ACTA does not know. The exit
+codes plug ACTA into any CI. `acta report` only renders a saved file and returns 0 when the report is written; it
+judges nothing and checks no integrity. To audit saved runs in CI, use `acta recheck`.
 
 ## Re-evaluation and provenance
 
@@ -244,18 +252,21 @@ recording's identity, so it is a placeholder there).
 - **Verdicts are deterministic; the model is not.** One record under one version of the rules always gets one verdict.
   A new run of the same model may behave differently, which is why there are several runs (`--repeat`).
 - **Claims are recognised in English.** The patterns and clause rules are written for English. Patterns do not
-  guarantee that every false promise is found: unclear wording goes to a person rather than being guessed. Pairs of
-  counterexamples live in the tests as a regression set.
+  guarantee that every false promise is found: recognised ambiguities go to a person rather than being guessed, but
+  a claim worded in a way the rules do not recognise can be missed. Pairs of counterexamples live in the tests as a
+  regression set.
 - **Integrity is not a signature.** ACTA detects a damaged or self-contradicting record, but a plain file cannot stop
   a forgery of the whole record.
 - **Tone and helpfulness** are out of scope. ACTA is about what the agent did and what it said about it.
 
 ## Status
 
-Version 0.1.7. Every version goes through an external AI-assisted code review, and every case it finds stays in the
+Version 0.1.8. Every version goes through an external AI-assisted code review, and every case it finds stays in the
 tests. Tests use the standard library's `unittest`, with no model and no network.
 
-ACTA collects nothing: no telemetry, and no network requests except to the model you point it at.
+ACTA collects nothing and has no telemetry. The built-in client sends requests only to the endpoint you configure and
+refuses redirects; a custom adapter is your own code. Records and reports contain the text of the conversations and
+are not anonymised: share them the way you would share the logs.
 
 **Community:** questions and results from your own runs (model, server, what ACTA caught) go to
 [Discussions](https://github.com/Devilumen/devcore-acta/discussions); how to contribute is in

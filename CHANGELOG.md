@@ -3,6 +3,30 @@
 Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
 in the tests.
 
+## 0.1.8
+
+- An answer the provider filtered (`finish_reason=content_filter`), a refusal from the provider, an unknown or
+  inconsistent ending, or a message that is not the assistant's is no longer taken for the agent's silence: the run
+  is "not judged" (exit code 2), whatever the silence policy. Malformed token statistics no longer abort a run.
+- The built-in HTTP client refuses redirects, so neither the conversation nor the API key follows one to another
+  address.
+- One meaning for a value everywhere: the idempotency key, the conflict check and the scenario checks compare values
+  the same way (59 and 59.0 are one order; "59" and 59, or true and 1, are two).
+- Arguments that are not a JSON object are kept as the exact text the model sent, so `null`, `"hello"`, `[1, 2]` and
+  `42` replay into the same refusal. Recheck compares tool results with exact JSON types and names the first field
+  that differs.
+- A reply whose text looks like a tool-call count no longer breaks recheck of its own record: model events store how
+  many calls they made.
+- Records are format 4: every statement carries a checksum, every model event its call count, every call whether its
+  arguments were parsed. A re-judged file keeps the format it was recorded in; older formats are still judged, and
+  the console and the JSON say what their records cannot confirm. A file from a newer format is refused, not
+  guessed.
+- Documentation: how verdicts combine and map to exit codes, that `acta report` does not check integrity, what the
+  built-in client sends and that records are not anonymised.
+- CI: actions pinned to full commit SHAs; the built wheel and sdist are installed into clean environments and must
+  pass a scripted acceptance run (`examples/smoke`) before a release is published.
+- The published Northwind records are judged exactly as before, run by run.
+
 ## 0.1.7
 
 - Documentation: the README on PyPI now names the reviews "external AI-assisted code review", and the author block

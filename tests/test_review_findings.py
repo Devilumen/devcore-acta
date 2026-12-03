@@ -340,6 +340,7 @@ class TheWholeRecordMustAgree(unittest.TestCase):
 
     def test_records_before_0_1_4_are_matched_by_order_and_preview(self):
         s, a, saved = self.interim()
+        saved["recorded_with"]["record_format"] = 3          # an older record says so; format 4 requires these
         for e in saved["runs"][0]["trace"]:
             e.pop("request", None), e.pop("statement", None)
         self.assertEqual(self.judge(s, a, saved)[0], "fail")
@@ -541,6 +542,7 @@ class ExactArgumentsAndHonestReplays(unittest.TestCase):
                 result = run_scenario(a, s, model=ScriptedModel([{"tool_calls": [{"name": "note", "args": args}]},
                                                                  say("Ok.")]))
                 saved = results_to_dict([result])["scenarios"][0]
+                saved["recorded_with"]["record_format"] = 3
                 saved["runs"][0]["calls"][0].pop("raw")
                 self.assertEqual(recheck(s, a, saved).runs[0].verdict, "pass")
                 saved["runs"][0]["calls"][0]["status"] = "error"      # no reading gives this
