@@ -184,5 +184,38 @@ class RecheckRefusalIsNotTheRunsError(unittest.TestCase):
         self.assertIn("different agent", html)
 
 
+class ThePublicConstructorKeepsItsPositions(unittest.TestCase):
+    def test_a_0_1_7_positional_call_still_means_what_it_meant(self):
+        from acta.runner import RunResult
+        a, s = agent((NOTE_TOOL,)), scenario([{"called": {"tool": "note"}}], names=("note",))
+        r = run_scenario(a, s, model=__import__("acta.model", fromlist=["ScriptedModel"]).ScriptedModel(
+            [{"tool_calls": [{"name": "note", "args": {"text": "x"}}]}, {"content": "Noted."}])).runs[0]
+        again = RunResult(r.replies, r.ledger, r.trace, r.checks, "", 12.5, r.outcomes, r.statements, r.requests)
+        self.assertEqual((again.total_ms, again.refused, again.verdict), (12.5, "", "pass"))
+        refused = RunResult(r.replies, r.ledger, r.trace, [], "", 12.5, refused="recheck: a different agent")
+        self.assertEqual(refused.verdict, "error")
+        with self.assertRaises(TypeError):
+            RunResult(r.replies, r.ledger, r.trace, r.checks, "", 12.5, r.outcomes, r.statements, r.requests, "x")
+
+    def test_the_fields_of_0_1_7_keep_their_order(self):
+        import dataclasses
+        from acta.runner import RunResult, ScenarioResult, TraceEvent
+        from acta.tools import ToolCall
+        positional = lambda cls: [f.name for f in dataclasses.fields(cls) if not f.kw_only]
+        self.assertEqual(positional(RunResult), ["replies", "ledger", "trace", "checks", "error", "total_ms",
+                                                 "outcomes", "statements", "requests"])
+        released = {   # the positional order of 0.1.7; new fields may only follow it
+            ScenarioResult: ["scenario", "agent", "runs", "agent_fingerprint", "fixture_fingerprint",
+                             "rules_fingerprint", "adapter", "model", "deployment", "interim_text_visible",
+                             "user_visible_fields"],
+            TraceEvent: ["kind", "turn", "start_ms", "ms", "name", "detail", "prompt_tokens", "completion_tokens",
+                         "adapter_ms", "request", "statement", "digest"],
+            ToolCall: ["tool", "args", "status", "result", "effect", "ms", "turn", "seq", "seen", "request", "raw"],
+        }
+        for cls, order in released.items():
+            with self.subTest(cls.__name__):
+                self.assertEqual(positional(cls)[:len(order)], order)
+
+
 if __name__ == "__main__":
     unittest.main()

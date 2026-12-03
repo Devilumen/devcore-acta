@@ -31,6 +31,8 @@ in the tests.
 - Recheck's refusal to judge a run (a changed agent, changed fixtures, missing evidence) is saved as `refused`, apart
   from the run's own `error`. A later recheck checks the evidence again and can lift a refusal, never an error of the
   run itself; older files that kept a refusal in `error` stay not judged.
+- Python API: fields added after 0.1.7 never shift positional arguments. `RunResult.refused` and `RunResult.record`
+  are keyword-only; new fields of `ScenarioResult` and `TraceEvent` follow the released ones.
 - Documentation: how verdicts combine and map to exit codes, that `acta report` does not check integrity, what the
   built-in client sends and that records are not anonymised.
 - CI: actions pinned to full commit SHAs; the built wheel and sdist are installed into clean environments and must

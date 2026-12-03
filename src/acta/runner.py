@@ -86,10 +86,6 @@ class RunResult:
     trace: list[TraceEvent]
     checks: list[CheckResult]
     error: str = ""                      # the endpoint or the fixture failed: not a verdict on the agent
-    # Why `acta recheck` would not judge this saved run under the current rules and configs. Kept apart from `error`,
-    # which belongs to the recording (the independent review of the local 0.1.8): a later recheck checks the evidence
-    # afresh and may lift a refusal, but never an error of the run itself.
-    refused: str = ""
     total_ms: float = 0.0
     outcomes: list[str] = field(default_factory=list)       # per started turn: replied | silent | step_limit | error
     statements: list[Statement] = field(default_factory=list)
@@ -97,7 +93,12 @@ class RunResult:
     # The saved run this result was rebuilt from (recheck). Its evidence is written back exactly as it was read: a
     # re-judgement never fills in what the recording did not hold (the independent review of 0.1.8: a missing `raw`
     # flag of a 0.1.5 record was saved as an explicit false, and the next recheck changed the verdict).
-    record: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    record: dict[str, Any] | None = field(default=None, kw_only=True, repr=False, compare=False)
+    # Why `acta recheck` would not judge this saved run under the current rules and configs. Kept apart from `error`,
+    # which belongs to the recording (the independent review of the local 0.1.8): a later recheck checks the evidence
+    # afresh and may lift a refusal, but never an error of the run itself. Keyword-only, like `record`: fields added
+    # after 0.1.7 never shift the positional arguments of the public constructor (same review, round 3).
+    refused: str = field(default="", kw_only=True)
 
     def visible_at(self, request: int) -> set[int]:
         """Seqs of the tool calls whose results were in the input of this model request."""
