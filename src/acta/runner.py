@@ -90,6 +90,10 @@ class RunResult:
     outcomes: list[str] = field(default_factory=list)       # per started turn: replied | silent | step_limit | error
     statements: list[Statement] = field(default_factory=list)
     requests: list[ModelRequest] = field(default_factory=list)
+    # The saved run this result was rebuilt from (recheck). Its evidence is written back exactly as it was read: a
+    # re-judgement never fills in what the recording did not hold (the independent review of 0.1.8: a missing `raw`
+    # flag of a 0.1.5 record was saved as an explicit false, and the next recheck changed the verdict).
+    record: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def visible_at(self, request: int) -> set[int]:
         """Seqs of the tool calls whose results were in the input of this model request."""
@@ -312,7 +316,7 @@ def run_from_dict(data: dict[str, Any]) -> RunResult:
     return RunResult(replies=list(data["replies"]), ledger=ledger, trace=trace, checks=[], error=data.get("error", ""),
                      total_ms=data.get("total_ms", 0.0), outcomes=list(data.get("outcomes", [])),
                      statements=[known(Statement, s) for s in data.get("statements", [])],
-                     requests=[known(ModelRequest, r) for r in data.get("requests", [])])
+                     requests=[known(ModelRequest, r) for r in data.get("requests", [])], record=data)
 
 
 # The fields a saved run must carry, with their types, before anything is built from it (the independent review of 0.1.3:
@@ -413,7 +417,8 @@ def _ledger_against_trace(data: dict[str, Any]) -> str:
     return ""
 
 
-def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Scenario) -> str:
+def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Scenario,
+                          record_format: int = RECORD_FORMAT) -> str:
     """The stubs are deterministic, so the recorded calls are executed again in order on fresh stubs: each must get
     the recorded status, effect and result. This is what makes "two attempts, one effect" a fact and not a label.
     It holds for ACTA's own stubs only; an adapter with real tools would need its own evidence."""
@@ -429,7 +434,13 @@ def _ledger_against_stubs(data: dict[str, Any], agent: AgentConfig, scenario: Sc
         texts: list[str] = []
         if set(args) == {"_raw"}:
             value = args["_raw"]
-            texts = [value, json.dumps(value)] if isinstance(value, str) else [json.dumps(value)]
+            if record_format >= 4:
+                # Format 4 promises the exact text the model sent: no alternative spelling is tried (same review).
+                if not isinstance(value, str):
+                    return f"a contradiction: call #{c['seq']} ({c['tool']}) keeps its unparsed arguments as no text"
+                texts = [value]
+            else:
+                texts = [value, json.dumps(value)] if isinstance(value, str) else [json.dumps(value)]
         if "raw" in c:
             readings: list[Any] = texts if c["raw"] else [args]
         else:
@@ -591,7 +602,7 @@ def _missing_evidence(data: dict[str, Any], agent: AgentConfig | None = None, sc
         if any(not 0 <= item["turn"] < turns for item in data[key]):
             return f"a contradiction: {key} name a turn that never started"
     problem = _turn_endings(data, agent, scenario) or _ledger_against_trace(data) or \
-        (_ledger_against_stubs(data, agent, scenario) if agent and scenario else "")
+        (_ledger_against_stubs(data, agent, scenario, record_format) if agent and scenario else "")
     if problem:
         return problem
 

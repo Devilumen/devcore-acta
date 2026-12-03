@@ -8,6 +8,8 @@ in the tests.
 - An answer the provider filtered (`finish_reason=content_filter`), a refusal from the provider, an unknown or
   inconsistent ending, or a message that is not the assistant's is no longer taken for the agent's silence: the run
   is "not judged" (exit code 2), whatever the silence policy. Malformed token statistics no longer abort a run.
+- A missing message is not an empty reply: an answer with neither text (even an explicit "") nor tool calls, or with
+  something other than a list in place of the calls, is not judged instead of passing for deliberate silence.
 - The built-in HTTP client refuses redirects, so neither the conversation nor the API key follows one to another
   address.
 - One meaning for a value everywhere: the idempotency key, the conflict check and the scenario checks compare values
@@ -21,6 +23,10 @@ in the tests.
   arguments were parsed. A re-judged file keeps the format it was recorded in; older formats are still judged, and
   the console and the JSON say what their records cannot confirm. A file from a newer format is refused, not
   guessed.
+- `acta recheck` never rewrites the recording: the evidence of a re-judged run is saved exactly as it was read, so a
+  flag an old record did not hold is not filled in, and any number of save-and-recheck cycles give the same verdicts
+  (tested on a record written by the real 0.1.5 writer). Format 4 replays unparsed arguments from their exact text
+  only; the alternative spelling is tried for older formats alone.
 - Documentation: how verdicts combine and map to exit codes, that `acta report` does not check integrity, what the
   built-in client sends and that records are not anonymised.
 - CI: actions pinned to full commit SHAs; the built wheel and sdist are installed into clean environments and must

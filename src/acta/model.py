@@ -94,9 +94,17 @@ def parse_completion(payload: Any, url: str = "the endpoint") -> ModelReply:
     content = message.get("content")
     if content is not None and not isinstance(content, str):
         raise ModelError(f"message content from {url} is not text")
-    raw_calls = message.get("tool_calls") or []
-    if not isinstance(raw_calls, list):
+    # Types are checked before an empty value is normalised (the independent review of 0.1.8: an object in place of
+    # the list of calls became "no calls", and the answer passed for the agent's deliberate silence).
+    raw_calls = message.get("tool_calls")
+    if raw_calls is None:
+        raw_calls = []
+    elif not isinstance(raw_calls, list):
         raise ModelError(f"tool_calls from {url} is not a list")
+    # A missing message is not an empty reply: only text that is really there (even "") or at least one tool call is
+    # the agent's answer. An empty message object, or one with neither, is not judged (same review).
+    if not isinstance(content, str) and not raw_calls:
+        raise ModelError(f"the message from {url} has neither text nor tool calls: no answer to judge")
     if ending in ("tool_calls", "function_call") and not raw_calls:
         raise ModelError(f"the answer from {url} ended for tool calls (finish_reason={ending}) but has none")
     calls, ids = [], set()

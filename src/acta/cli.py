@@ -21,9 +21,27 @@ from pathlib import Path
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
 from .report import ReportError, render_html, validate
-from .runner import RECORD_FORMAT, ScenarioResult, recheck, run_scenario
+from .runner import RECORD_FORMAT, RunResult, ScenarioResult, recheck, run_scenario
 
 RESULTS_FORMAT = RECORD_FORMAT   # the format this version writes; a re-judged file keeps its recording's own format
+
+
+_EVIDENCE = ("total_ms", "replies", "outcomes", "statements", "calls", "trace", "requests")
+
+
+def _run_to_dict(run: RunResult) -> dict:
+    """A run as JSON. A re-judged run keeps the evidence of its recording exactly as it was read (the independent
+    review of 0.1.8): only the verdict, the checks and a recheck's refusal are new."""
+    out = {"verdict": run.verdict, "error": run.error}
+    if run.record is not None and all(k in run.record for k in _EVIDENCE):
+        out.update({k: run.record[k] for k in _EVIDENCE})
+        out["checks"] = [asdict(c) for c in run.checks]
+        return {k: out[k] for k in ("verdict", "error", "total_ms", "replies", "outcomes", "statements", "checks",
+                                    "calls", "trace", "requests")}
+    return {"verdict": run.verdict, "error": run.error, "total_ms": round(run.total_ms, 1), "replies": run.replies,
+            "outcomes": run.outcomes, "statements": [asdict(s) for s in run.statements],
+            "checks": [asdict(c) for c in run.checks], "calls": [asdict(c) for c in run.ledger.calls],
+            "trace": [asdict(e) for e in run.trace], "requests": [asdict(q) for q in run.requests]}
 
 
 def results_to_dict(results: list[ScenarioResult]) -> dict:
@@ -47,21 +65,7 @@ def results_to_dict(results: list[ScenarioResult]) -> dict:
                 "judged_with": {"interim_text_visible": r.interim_text_visible,
                                 "user_visible_fields": r.user_visible_fields},
                 "status": r.status,
-                "runs": [
-                    {
-                        "verdict": run.verdict,
-                        "error": run.error,
-                        "total_ms": round(run.total_ms, 1),
-                        "replies": run.replies,
-                        "outcomes": run.outcomes,
-                        "statements": [asdict(s) for s in run.statements],
-                        "checks": [asdict(c) for c in run.checks],
-                        "calls": [asdict(c) for c in run.ledger.calls],
-                        "trace": [asdict(e) for e in run.trace],
-                        "requests": [asdict(q) for q in run.requests],
-                    }
-                    for run in r.runs
-                ],
+                "runs": [_run_to_dict(run) for run in r.runs],
             }
             for r in results
         ],

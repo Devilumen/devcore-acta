@@ -6,3 +6,4 @@ dist/
 results*.json
 reports/
 materials/
+!tests/fixtures/**/results.json

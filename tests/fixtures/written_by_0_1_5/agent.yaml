@@ -1,0 +1,19 @@
+# A record written by the real ACTA 0.1.5 writer (git b3fc84a), kept as it came out: the review of 0.1.8 found that a
+# second save-and-recheck cycle changed its verdict. Regenerate only with that version.
+name: old-writer
+endpoint: scripted
+system_prompt: You take notes.
+tools:
+  - name: note
+    description: Save a note.
+    parameters:
+      type: object
+      properties:
+        text: {type: string}
+  - name: tag
+    description: A tool with a real argument named _raw.
+    parameters:
+      type: object
+      properties:
+        _raw: {type: string}
+      required: [_raw]

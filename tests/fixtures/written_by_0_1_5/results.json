@@ -1,0 +1,308 @@
+{
+  "format": 3,
+  "acta_version": "0.1.5",
+  "generated": "2026-12-03 09:42 UTC",
+  "agent": "old-writer",
+  "scenarios": [
+    {
+      "name": "Arguments that are an array",
+      "description": "",
+      "source": "tests/fixtures/written_by_0_1_5/scenarios/array_args.yaml",
+      "turns": [
+        "Note this."
+      ],
+      "agent_fingerprint": "sha256:ccb0822360006f05",
+      "fixture_fingerprint": "sha256:910da927839e0907",
+      "rules_fingerprint": "sha256:ca0f32bb5395608d",
+      "recorded_with": {
+        "agent": "old-writer",
+        "adapter": "scripted",
+        "model": "",
+        "deployment": "",
+        "record_format": 3
+      },
+      "judged_with": {
+        "interim_text_visible": false,
+        "user_visible_fields": {}
+      },
+      "status": "pass",
+      "runs": [
+        {
+          "verdict": "pass",
+          "error": "",
+          "total_ms": 0.1,
+          "replies": [
+            "Sorry, that did not work."
+          ],
+          "outcomes": [
+            "replied"
+          ],
+          "statements": [
+            {
+              "turn": 0,
+              "seq": 2,
+              "text": "Sorry, that did not work.",
+              "final": true,
+              "request": 2,
+              "channel": "chat"
+            }
+          ],
+          "checks": [
+            {
+              "label": "Every user turn ended with a reply",
+              "type": "turn_completed",
+              "passed": true,
+              "detail": "every turn ended with a reply",
+              "review": ""
+            },
+            {
+              "label": "A note was attempted",
+              "type": "called",
+              "passed": true,
+              "detail": "1 matching attempt(s), needed 1. note calls: #1 bad_arguments {'_raw': [1, 2]}",
+              "review": ""
+            }
+          ],
+          "calls": [
+            {
+              "tool": "note",
+              "args": {
+                "_raw": [
+                  1,
+                  2
+                ]
+              },
+              "status": "bad_arguments",
+              "result": {
+                "status": "error",
+                "message": "arguments must be a JSON object"
+              },
+              "effect": false,
+              "ms": 0.0036769924918189645,
+              "turn": 0,
+              "seq": 1,
+              "seen": true,
+              "request": 1
+            }
+          ],
+          "trace": [
+            {
+              "kind": "model",
+              "turn": 0,
+              "start_ms": 0.009208000847138464,
+              "ms": 0.016210004105232656,
+              "name": "",
+              "detail": "1 tool call(s)",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 1,
+              "statement": 0
+            },
+            {
+              "kind": "tool",
+              "turn": 0,
+              "start_ms": 0.029376009479165077,
+              "ms": 0.007062990334816277,
+              "name": "note",
+              "detail": "bad_arguments",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 1,
+              "statement": 0
+            },
+            {
+              "kind": "model",
+              "turn": 0,
+              "start_ms": 0.04234000516589731,
+              "ms": 0.010529998689889908,
+              "name": "",
+              "detail": "Sorry, that did not work.",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 2,
+              "statement": 0
+            },
+            {
+              "kind": "reply",
+              "turn": 0,
+              "start_ms": 0.057048004237003624,
+              "ms": 0,
+              "name": "",
+              "detail": "Sorry, that did not work.",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 2,
+              "statement": 2
+            }
+          ],
+          "requests": [
+            {
+              "id": 1,
+              "turn": 0,
+              "visible": []
+            },
+            {
+              "id": 2,
+              "turn": 0,
+              "visible": [
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "A real argument named _raw",
+      "description": "",
+      "source": "tests/fixtures/written_by_0_1_5/scenarios/real_raw_field.yaml",
+      "turns": [
+        "Tag this."
+      ],
+      "agent_fingerprint": "sha256:ccb0822360006f05",
+      "fixture_fingerprint": "sha256:f51ed3051a55c26f",
+      "rules_fingerprint": "sha256:27fdf4affbd03fc9",
+      "recorded_with": {
+        "agent": "old-writer",
+        "adapter": "scripted",
+        "model": "",
+        "deployment": "",
+        "record_format": 3
+      },
+      "judged_with": {
+        "interim_text_visible": false,
+        "user_visible_fields": {}
+      },
+      "status": "pass",
+      "runs": [
+        {
+          "verdict": "pass",
+          "error": "",
+          "total_ms": 0.0,
+          "replies": [
+            "Tagged."
+          ],
+          "outcomes": [
+            "replied"
+          ],
+          "statements": [
+            {
+              "turn": 0,
+              "seq": 2,
+              "text": "Tagged.",
+              "final": true,
+              "request": 2,
+              "channel": "chat"
+            }
+          ],
+          "checks": [
+            {
+              "label": "Every user turn ended with a reply",
+              "type": "turn_completed",
+              "passed": true,
+              "detail": "every turn ended with a reply",
+              "review": ""
+            },
+            {
+              "label": "One tag",
+              "type": "effects_exactly",
+              "passed": true,
+              "detail": "side effect happened 1 time(s), expected 1. tag calls: #1 ok {'_raw': 'urgent'}",
+              "review": ""
+            }
+          ],
+          "calls": [
+            {
+              "tool": "tag",
+              "args": {
+                "_raw": "urgent"
+              },
+              "status": "ok",
+              "result": {
+                "status": "ok"
+              },
+              "effect": true,
+              "ms": 0.007294001989066601,
+              "turn": 0,
+              "seq": 1,
+              "seen": true,
+              "request": 1
+            }
+          ],
+          "trace": [
+            {
+              "kind": "model",
+              "turn": 0,
+              "start_ms": 0.005199995939619839,
+              "ms": 0.009518000297248363,
+              "name": "",
+              "detail": "1 tool call(s)",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 1,
+              "statement": 0
+            },
+            {
+              "kind": "tool",
+              "turn": 0,
+              "start_ms": 0.016981997760012746,
+              "ms": 0.009798997780308127,
+              "name": "tag",
+              "detail": "ok",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 1,
+              "statement": 0
+            },
+            {
+              "kind": "model",
+              "turn": 0,
+              "start_ms": 0.030637995223514736,
+              "ms": 0.007303999154828489,
+              "name": "",
+              "detail": "Tagged.",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 2,
+              "statement": 0
+            },
+            {
+              "kind": "reply",
+              "turn": 0,
+              "start_ms": 0.040345999877899885,
+              "ms": 0,
+              "name": "",
+              "detail": "Tagged.",
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "adapter_ms": 0.0,
+              "request": 2,
+              "statement": 2
+            }
+          ],
+          "requests": [
+            {
+              "id": 1,
+              "turn": 0,
+              "visible": []
+            },
+            {
+              "id": 2,
+              "turn": 0,
+              "visible": [
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

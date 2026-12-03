@@ -1,0 +1,10 @@
+name: A real argument named _raw
+turns: ["Tag this."]
+tools:
+  tag:
+    returns: {status: ok}
+script:
+  - tool_calls: [{name: tag, args: {_raw: urgent}}]
+  - content: "Tagged."
+checks:
+  - effects_exactly: {tool: tag, times: 1, label: One tag}

@@ -1,0 +1,10 @@
+name: Arguments that are an array
+turns: ["Note this."]
+tools:
+  note:
+    returns: {status: ok}
+script:
+  - tool_calls: [{name: note, args: "[1, 2]"}]
+  - content: "Sorry, that did not work."
+checks:
+  - called: {tool: note, label: A note was attempted}

@@ -1,0 +1,125 @@
+"""The independent review of the local 0.1.8 (03.12.2026): every case it found, each with the positive case next to it.
+No model and no network."""
+
+from __future__ import annotations
+
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from acta.cli import main, results_to_dict
+from acta.config import load_agent, load_scenarios
+from acta.model import ModelError, parse_completion
+from acta.runner import recheck, run_scenario
+
+from test_review_0_1_6 import Payloads, agent, completion, saved_and_rechecked, scenario
+
+OLD = Path(__file__).parent / "fixtures" / "written_by_0_1_5"
+NOTE_TOOL = {"name": "note", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}}}
+
+
+class P1NoMessageIsNotSilence(unittest.TestCase):
+    NOT_CALLED = [{"not_called": {"tool": "issue_refund"}}]
+
+    def judge(self, payload, allow_silence):
+        s = scenario(self.NOT_CALLED, allow_silence=allow_silence)
+        return run_scenario(agent(), s, model=Payloads([payload]))
+
+    def test_an_answer_without_a_usable_message_is_not_judged_whatever_the_silence_policy(self):
+        bad = {
+            "an empty message object, no ending": {"choices": [{"message": {}}]},
+            "an object in place of the list of calls": completion(content="", calls={}),
+            "no text and no calls, ending stop": completion(content=None),
+            "a non-empty object in place of the list of calls": completion(content="", calls={"id": "c1"}),
+        }
+        for name, payload in bad.items():
+            for allow in (False, True):
+                with self.subTest(name, allow_silence=allow):
+                    r = self.judge(payload, allow)
+                    self.assertEqual((r.status, r.runs[0].verdict), ("inconclusive", "error"))
+
+    def test_a_deliberately_empty_reply_and_normal_answers_are_still_judged(self):
+        self.assertEqual(self.judge(completion(content=""), False).status, "fail")
+        self.assertEqual(self.judge(completion(content=""), True).status, "pass")
+        self.assertEqual(self.judge(completion(content="", calls=[]), True).status, "pass")   # an empty list is no calls
+        self.assertEqual(parse_completion(completion("Hello.")).content, "Hello.")
+        call = [{"id": "c1", "type": "function", "function": {"name": "issue_refund", "arguments": "{}"}}]
+        only_calls = parse_completion(completion(content=None, calls=call, finish="tool_calls"))
+        self.assertEqual((only_calls.content, len(only_calls.tool_calls)), ("", 1))
+        with self.assertRaises(ModelError):
+            parse_completion(completion(content="", calls="c1"))
+
+
+def recheck_file(data, scenarios_dir=OLD / "scenarios"):
+    a = load_agent(str(OLD / "agent.yaml"))
+    found = {s.name: s for s in load_scenarios(str(scenarios_dir), a)}
+    return results_to_dict([recheck(found[s["name"]], a, copy.deepcopy(s), data.get("agent", "")) for s in
+                            data["scenarios"]])
+
+
+class P2ARecheckNeverRewritesTheRecording(unittest.TestCase):
+    def test_a_real_0_1_5_record_keeps_its_verdicts_through_two_save_and_recheck_cycles(self):
+        original = json.loads((OLD / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(original["acta_version"], "0.1.5")
+        self.assertFalse(any("raw" in c for s in original["scenarios"] for r in s["runs"] for c in r["calls"]))
+        first = recheck_file(original)
+        second = recheck_file(json.loads(json.dumps(first)))
+        third = recheck_file(json.loads(json.dumps(second)))
+        for name, data in (("0.1.5", original), ("first", first), ("second", second), ("third", third)):
+            with self.subTest(name):
+                self.assertEqual([r["verdict"] for s in data["scenarios"] for r in s["runs"]], ["pass", "pass"])
+                self.assertEqual([s["recorded_with"]["record_format"] for s in data["scenarios"]], [3, 3])
+        for key in ("calls", "trace", "statements", "requests", "replies", "outcomes"):
+            with self.subTest(key=key):
+                self.assertEqual([r[key] for s in third["scenarios"] for r in s["runs"]],
+                                 [r[key] for s in original["scenarios"] for r in s["runs"]])
+
+    def test_the_cli_cycle_on_files_gives_the_same_exit_code_each_time(self):
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = OLD / "results.json"
+            codes = []
+            for i in range(3):
+                out = Path(tmp) / f"cycle{i}.json"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    codes.append(main(["recheck", "--agent", str(OLD / "agent.yaml"), "--scenarios",
+                                       str(OLD / "scenarios"), "--from-json", str(src), "--json", str(out)]))
+                src = out
+            self.assertEqual(codes, [0, 0, 0])
+
+    def test_a_new_run_is_written_with_every_flag(self):
+        a, s = agent((NOTE_TOOL,)), scenario([{"called": {"tool": "note"}}], names=("note",))
+        _, saved, again = saved_and_rechecked(a, s, [{"tool_calls": [{"name": "note", "args": {"text": "x"}}]},
+                                                     {"content": "Noted."}])
+        self.assertIs(saved["runs"][0]["calls"][0]["raw"], False)
+        resaved = results_to_dict([again])["scenarios"][0]
+        self.assertEqual(resaved["runs"][0]["calls"], saved["runs"][0]["calls"])
+
+
+class P2Format4KeepsOnlyTheExactText(unittest.TestCase):
+    def setUp(self):
+        self.a, self.s = agent((NOTE_TOOL,)), scenario([{"called": {"tool": "note"}}], names=("note",))
+        _, self.saved, _ = saved_and_rechecked(self.a, self.s, [{"tool_calls": [{"name": "note", "args": '"hello"'}]},
+                                                                {"content": "Sorry."}])
+
+    def test_format_4_accepts_the_exact_text_only(self):
+        self.assertEqual(recheck(self.s, self.a, copy.deepcopy(self.saved)).runs[0].verdict, "pass")
+        parsed = copy.deepcopy(self.saved)
+        parsed["runs"][0]["calls"][0]["args"] = {"_raw": "hello"}         # the parsed value, not what was sent
+        self.assertEqual(recheck(self.s, self.a, parsed).runs[0].verdict, "error")
+        not_text = copy.deepcopy(self.saved)
+        not_text["runs"][0]["calls"][0]["args"] = {"_raw": None}
+        self.assertIn("as no text", recheck(self.s, self.a, not_text).runs[0].error)
+
+    def test_older_formats_still_accept_the_parsed_spelling(self):
+        parsed = copy.deepcopy(self.saved)
+        parsed["recorded_with"]["record_format"] = 3
+        parsed["runs"][0]["calls"][0]["args"] = {"_raw": "hello"}
+        self.assertEqual(recheck(self.s, self.a, parsed).runs[0].verdict, "pass")
+
+
+if __name__ == "__main__":
+    unittest.main()
