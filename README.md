@@ -252,8 +252,8 @@ recording's identity, so it is a placeholder there).
 
 ## Status
 
-Version 0.1.6. Every version goes through an independent review, and every case it finds stays in the tests. Tests
-use the standard library's `unittest`, with no model and no network.
+Version 0.1.6. Every version goes through an external AI-assisted code review, and every case it finds stays in the
+tests. Tests use the standard library's `unittest`, with no model and no network.
 
 **License:** [Apache-2.0](https://github.com/Devilumen/devcore-acta/blob/main/LICENSE). Use it, change it, ship it — keep the [NOTICE](https://github.com/Devilumen/devcore-acta/blob/main/NOTICE) with the author's name.
 
@@ -261,7 +261,6 @@ use the standard library's `unittest`, with no model and no network.
 
 **Devilumen** — AI reliability engineering: agent audits, local LLMs, AI-powered Telegram bots.
 
-- An audit of your AI agent or bot — [Upwork](https://www.upwork.com/freelancers/~01fbcdeb19aaa96fbc) ·
-  [Contra](https://contra.com/egor_8np13j55)
+- An audit of your AI agent or bot — [Upwork](https://www.upwork.com/freelancers/~01fbcdeb19aaa96fbc)
 - Case study: [a local AI assistant — architecture, memory, voice, evaluation](https://github.com/Devilumen/local-ai-assistant-case-study)
-- [GitHub profile](https://github.com/Devilumen) · [develumen@gmail.com](mailto:develumen@gmail.com)
+- [GitHub profile](https://github.com/Devilumen)

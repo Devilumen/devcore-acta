@@ -1,6 +1,6 @@
 # Changelog
 
-Every version from 0.1.1 on answers an independent review of the previous one; each case the review found is kept
+Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
 in the tests.
 
 ## 0.1.6
