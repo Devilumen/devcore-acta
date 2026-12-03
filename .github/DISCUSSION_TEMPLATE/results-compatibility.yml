@@ -1,0 +1,83 @@
+title: "[Model] on [server]: PASS x / FAIL y"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ran ACTA on your own model or agent? Tell us the stack and what happened. Results are shared voluntarily and
+        are not verified automatically: conditions differ, so numbers cannot be compared directly.
+
+        **`results.json` contains everything the model saw, including the system prompt and tool results.** If your
+        prompt is confidential, do not attach the JSON: the numbers and a description are enough.
+  - type: input
+    id: acta-version
+    attributes:
+      label: ACTA version
+      placeholder: "0.1.7"
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and size
+      placeholder: "Qwen 27B"
+    validations:
+      required: true
+  - type: input
+    id: quantization
+    attributes:
+      label: Quantization and context
+      placeholder: "Q4_K_M, 32k"
+    validations:
+      required: false
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      placeholder: "Ollama / LM Studio / vLLM / llama.cpp / a cloud API"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware (optional)
+      placeholder: "RTX 4090, 64 GB RAM"
+    validations:
+      required: false
+  - type: input
+    id: scenarios
+    attributes:
+      label: Scenarios and number of runs
+      description: Northwind, or your own (then say briefly what they check).
+      placeholder: "Northwind, 8 scenarios x 3 runs"
+    validations:
+      required: true
+  - type: input
+    id: result
+    attributes:
+      label: Result
+      placeholder: "PASS 21 / FAIL 2 / NEEDS REVIEW 1 / not judged 0"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What you noticed
+      description: Which agent errors ACTA caught, and where ACTA itself got something wrong.
+    validations:
+      required: false
+  - type: textarea
+    id: files
+    attributes:
+      label: Files (optional)
+      description: |
+        Drag in `agent.yaml`, your scenarios, `results.json`, `report.html`. With the agent, the scenarios and the
+        JSON, anyone can re-check the run with `acta recheck`, without your model and without a GPU.
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed API keys, personal data and confidential prompts.
+          required: true

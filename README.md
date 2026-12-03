@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Devilumen/devcore-acta/actions/workflows/tests.yml"><img src="https://github.com/Devilumen/devcore-acta/workflows/tests/badge.svg" alt="tests"></a>
-  <img src="https://img.shields.io/badge/version-0.1.6-C9A56A" alt="version 0.1.6">
+  <img src="https://img.shields.io/badge/version-0.1.7-C9A56A" alt="version 0.1.7">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
@@ -252,8 +252,16 @@ recording's identity, so it is a placeholder there).
 
 ## Status
 
-Version 0.1.6. Every version goes through an external AI-assisted code review, and every case it finds stays in the
+Version 0.1.7. Every version goes through an external AI-assisted code review, and every case it finds stays in the
 tests. Tests use the standard library's `unittest`, with no model and no network.
+
+ACTA collects nothing: no telemetry, and no network requests except to the model you point it at.
+
+**Community:** questions and results from your own runs (model, server, what ACTA caught) go to
+[Discussions](https://github.com/Devilumen/devcore-acta/discussions); how to contribute is in
+[CONTRIBUTING](https://github.com/Devilumen/devcore-acta/blob/main/CONTRIBUTING.md), where ACTA is heading is in the
+[ROADMAP](https://github.com/Devilumen/devcore-acta/blob/main/ROADMAP.md), and vulnerabilities are reported privately
+as described in [SECURITY](https://github.com/Devilumen/devcore-acta/blob/main/SECURITY.md).
 
 **License:** [Apache-2.0](https://github.com/Devilumen/devcore-acta/blob/main/LICENSE). Use it, change it, ship it — keep the [NOTICE](https://github.com/Devilumen/devcore-acta/blob/main/NOTICE) with the author's name.
 

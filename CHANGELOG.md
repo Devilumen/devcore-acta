@@ -3,6 +3,15 @@
 Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
 in the tests.
 
+## 0.1.7
+
+- Documentation: the README on PyPI now names the reviews "external AI-assisted code review", and the author block
+  has no e-mail.
+- For contributors: CONTRIBUTING, SECURITY, ROADMAP, issue and pull request templates, GitHub Discussions with a
+  form for sharing results.
+- CI: GitHub Actions updated to their Node 24 versions.
+- Checks and verdicts are unchanged: records saved by 0.1.6 are judged the same way.
+
 ## 0.1.6
 
 - Arguments compare exactly: neighbouring large integer IDs are two orders (they used to become one float), and a

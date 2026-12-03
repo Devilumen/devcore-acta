@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question, or results from your own run
+    url: https://github.com/Devilumen/devcore-acta/discussions
+    about: Ask in Q&A, or share your model, server and results in Results & Compatibility.
+  - name: Security vulnerability
+    url: https://github.com/Devilumen/devcore-acta/security/advisories/new
+    about: Please report vulnerabilities privately.
