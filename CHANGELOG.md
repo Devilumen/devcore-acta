@@ -3,6 +3,11 @@
 Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
 in the tests.
 
+## Unreleased
+
+- `acta run` and `acta recheck` can write per-run JUnit XML with `--junit results.xml`, including failed checks,
+  unjudged runs and statements needing review. The evaluation exit codes still determine the CI result.
+
 ## 0.1.8
 
 - An answer the provider filtered (`finish_reason=content_filter`), a refusal from the provider, an unknown or

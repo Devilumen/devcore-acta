@@ -202,6 +202,29 @@ its own: cut off by the length limit, filtered by the provider, or ended for a r
 codes plug ACTA into any CI. `acta report` only renders a saved file and returns 0 when the report is written; it
 judges nothing and checks no integrity. To audit saved runs in CI, use `acta recheck`.
 
+### JUnit results in CI
+
+Add `--junit results.xml` to `acta run` or `acta recheck`. Each scenario run becomes one test case. A failed
+check produces a failure, an unjudged run produces an error, and a statement that needs review is marked skipped
+with its reason. For an invalid input or a scenario without runs, the report contains an error case.
+
+Keep ACTA's exit code as the job result, since a JUnit consumer may display an all-skipped report as green.
+For example, in a GitLab CI job with ACTA installed:
+
+```yaml
+audit:
+  script:
+    - acta run --agent agent.yaml --scenarios scenarios/ --junit results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: results.xml
+```
+
+To evaluate a saved recording offline, use `acta recheck --agent agent.yaml --scenarios scenarios/
+--from-json recording.json --junit results.xml` as the job's script. The same artifact settings publish the XML
+when the evaluation exits with 1 or 2.
+
 ## Re-evaluation and provenance
 
 Models are not deterministic, and GPU runs are expensive. So ACTA saves everything a verdict needs and lets you judge
