@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance check of an *installed* ACTA (wheel or sdist), run outside the source tree: a scenario that must pass,
 # one that must fail, the exit codes of run and recheck, and an HTML report. With a version argument it also checks
-# that the import, the package metadata and that version agree. Usage: bash examples/smoke/check.sh [0.1.8]
+# that the import, the package metadata and that version agree. Usage: bash examples/smoke/check.sh [0.1.9]
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"

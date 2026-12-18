@@ -1,9 +1,12 @@
 # Changelog
 
-Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
-in the tests.
+Every version from 0.1.1 to 0.1.8 answers an external AI-assisted code review of the previous one; each case the review found
+is kept in the tests.
 
-## Unreleased
+## 0.1.9
+
+No separate review round: the contribution below was reviewed by the maintainer against the acceptance criteria of
+issue #3, and the example adds no code to ACTA itself.
 
 - `acta run` and `acta recheck` can write per-run JUnit XML with `--junit results.xml`, including failed checks,
   unjudged runs and statements needing review. The evaluation exit codes still determine the CI result. (#7, thanks

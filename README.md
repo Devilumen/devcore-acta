@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Devilumen/devcore-acta/actions/workflows/tests.yml"><img src="https://github.com/Devilumen/devcore-acta/workflows/tests/badge.svg" alt="tests"></a>
-  <img src="https://img.shields.io/badge/version-0.1.8-C9A56A" alt="version 0.1.8">
+  <img src="https://img.shields.io/badge/version-0.1.9-C9A56A" alt="version 0.1.9">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/verdicts-deterministic-2E7D32" alt="deterministic verdicts">
   <img src="https://img.shields.io/badge/LLM--as--judge-not%20needed-555555" alt="no LLM-as-judge">
@@ -320,8 +320,9 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
 
 ## Status
 
-Version 0.1.8. Every version goes through an external AI-assisted code review, and every case it finds stays in the
-tests. Tests use the standard library's `unittest`, with no model and no network.
+Version 0.1.9. Versions 0.1.1–0.1.8 each went through an external AI-assisted code review, and every case it found
+stays in the tests. 0.1.9 adds JUnit output (the first outside contribution, reviewed against its issue's acceptance
+criteria) and the memory receipts example. Tests use the standard library's `unittest`, with no model and no network.
 
 ACTA collects nothing and has no telemetry. The built-in client sends requests only to the endpoint you configure and
 refuses redirects; a custom adapter is your own code. Records and reports contain the text of the conversations and
