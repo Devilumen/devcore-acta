@@ -3,6 +3,12 @@
 Every version from 0.1.1 on answers an external AI-assisted code review of the previous one; each case the review found is kept
 in the tests.
 
+## Unreleased
+
+- `examples/memory_receipts`: an assistant with long-term memory, v1 against v2 — made-up memories, the agent's own
+  guess passed off as the user's words, an instruction hidden in a memory note. Existing checks only; a test runs every
+  scenario with scripted replies, and the live records can be rechecked without a model.
+
 ## 0.1.8
 
 - An answer the provider filtered (`finish_reason=content_filter`), a refusal from the provider, an unknown or
