@@ -1,7 +1,7 @@
 """Command line.
 
-    acta run      --agent agent.yaml --scenarios dir/ [--repeat N] [--json out.json] [--html out.html]
-    acta recheck  --agent agent.yaml --scenarios dir/ --from-json old.json [--json new.json] [--html out.html]
+    acta run      --agent agent.yaml --scenarios dir/ [--repeat N] [--json out.json] [--html out.html] [--junit results.xml]
+    acta recheck  --agent agent.yaml --scenarios dir/ --from-json old.json [--json new.json] [--html out.html] [--junit results.xml]
     acta report   --json results.json --html out.html
 
 Verdicts per scenario: PASS (every run passed), FAIL (a check failed in some run), INCONCLUSIVE (no failure, but some
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, load_agent, load_scenarios
+from .junit import render_junit
 from .report import ReportError, render_html, validate
 from .runner import RECORD_FORMAT, RunResult, ScenarioResult, recheck, run_scenario
 
@@ -99,6 +100,15 @@ def _exit_code(results: list[ScenarioResult]) -> int:
     return 2 if any(r.status in ("inconclusive", "review") for r in results) else 0
 
 
+def _write_junit(path: str, results: list[ScenarioResult], input_error: str = "") -> bool:
+    try:
+        Path(path).write_text(render_junit(results, input_error), encoding="utf-8")
+    except OSError as e:
+        print(f"cannot write {path}: {e}", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="acta", description="ACTA — audit AI agents by their actions.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     for p in (run, rc):
         p.add_argument("--json", help="write the full results as JSON")
         p.add_argument("--html", help="write a self-contained HTML report")
+        p.add_argument("--junit", help="write per-run JUnit XML for CI")
         p.add_argument("--theme", choices=["dark", "light"], default="dark", help="report theme (default: dark)")
     rep = sub.add_parser("report", help="render the HTML report from a results JSON")
     rep.add_argument("--json", required=True, help="results written by `acta run --json`")
@@ -131,25 +142,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"report: {args.html}")
         return 0
 
+    def input_error(message: str) -> int:
+        print(message, file=sys.stderr)
+        if args.junit:
+            _write_junit(args.junit, [], message)
+        return 2
+
     try:
         agent = load_agent(args.agent)
         scenarios = load_scenarios(args.scenarios, agent)
-    except ConfigError as e:
-        print(f"config error: {e}", file=sys.stderr)
-        return 2
+    except (ConfigError, OSError, UnicodeError) as e:
+        return input_error(f"config error: {e}")
 
     results = []
     if args.command == "recheck":
         try:
             old = validate(json.loads(Path(args.from_json).read_text(encoding="utf-8")))
             saved = {s["name"]: s for s in old["scenarios"]}
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ReportError) as e:
-            print(f"cannot read {args.from_json}: {e}", file=sys.stderr)
-            return 2
+        except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ReportError) as e:
+            return input_error(f"cannot read {args.from_json}: {e}")
         missing = [s.name for s in scenarios if s.name not in saved]
         if missing:
-            print(f"no saved runs for: {', '.join(missing)}", file=sys.stderr)
-            return 2
+            return input_error(f"no saved runs for: {', '.join(missing)}")
         results = [recheck(s, agent, saved[s.name], str(old.get("agent") or "")) for s in scenarios]
     else:
         results = [run_scenario(agent, s, repeat=max(1, args.repeat)) for s in scenarios]
@@ -162,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.html:
         Path(args.html).write_text(render_html(data, theme=args.theme), encoding="utf-8")
         print(f"report: {args.html}")
-    return _exit_code(results)
+    code = _exit_code(results)
+    if args.junit and not _write_junit(args.junit, results):
+        return code or 2
+    return code
 
 
 if __name__ == "__main__":

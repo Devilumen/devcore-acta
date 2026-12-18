@@ -5,6 +5,9 @@ in the tests.
 
 ## Unreleased
 
+- `acta run` and `acta recheck` can write per-run JUnit XML with `--junit results.xml`, including failed checks,
+  unjudged runs and statements needing review. The evaluation exit codes still determine the CI result. (#7, thanks
+  @easedai)
 - `examples/memory_receipts`: an assistant with long-term memory, v1 against v2 — made-up memories, the agent's own
   guess passed off as the user's words, an instruction hidden in a memory note. Existing checks only; a test runs every
   scenario with scripted replies, and the live records can be rechecked without a model.
