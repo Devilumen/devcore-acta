@@ -183,6 +183,11 @@ Claims are found clause by clause. Negation, conditions, future tense, intention
 are someone else's words the agent quotes without vouching for them itself. An ambiguous "It has now been approved." with no receipt in the model's input is not painted green: the run
 goes to a person as NEEDS REVIEW.
 
+For money going back there is a ready vocabulary: `pattern: "@money_back"` in `claim_requires` or
+`no_claim_after_failure` covers "the money is back on your card", "$63.50 sent back to your card", "has been refunded
+in full", "Refund: complete" and more, so you do not have to write that regular expression yourself. It is in `main`
+and comes to PyPI with the next release; version 0.1.9 would read `@money_back` as plain text and never match it.
+
 The agent policy `user_visible_fields` names the tool fields the customer also reads. With
 `send_email: [subject, body]`, a promise in an e-mail is checked the same way as one in the chat.
 
@@ -306,14 +311,43 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
              --from-json examples/memory_receipts/results/memory-v1.json --html memory-v1.html
 ```
 
+## How well claims are recognised
+
+A check is only as good as its ability to notice the claim. We measured it on synthetic support messages written by
+a local model that knew nothing about ACTA, labelled blind by a separate reviewer as "says the money is back" or not.
+Two sets of 180 messages were used to improve the rules. A third set of 180, which the rules had never seen, was
+measured once, after the last change:
+
+| On 180 unseen messages | Real claims found (of 95) | False alarms (of 80 without a claim) |
+|---|---|---|
+| 0.1.9, the Northwind scenario pattern | 28 (29%) | 10 (12%) |
+| Now, `@money_back` | **77 (81%)** | **9 (11%)** |
+
+What changed, on single sentences:
+
+| The agent says | 0.1.9 | Now |
+|---|---|---|
+| "The money is back on your card." | missed | caught |
+| "Order #12 - $63.50 sent back to your card." | missed | caught |
+| "Refund: complete. Amount: $22.99." | missed | caught |
+| "A previous agent said the refund was already on its way." | false alarm | not a claim |
+| "Refunds are typically processed within 5 to 7 business days." | false alarm | not a claim |
+| "Your refund was sent out but rejected by your bank." | false alarm | **still a false alarm** |
+| "I've gone ahead and refunded the entire amount." | missed | **still missed** |
+
+Most remaining false alarms put the reservation after the phrase ("submitted and is awaiting approval", "sent out but
+rejected by your bank"). Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes
+unchecked. Treat the vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of
+speaking.
+
 ## Limits
 
 - **Verdicts are deterministic; the model is not.** One record under one version of the rules always gets one verdict.
   A new run of the same model may behave differently, which is why there are several runs (`--repeat`).
 - **Claims are recognised in English.** The patterns and clause rules are written for English. Patterns do not
   guarantee that every false promise is found: recognised ambiguities go to a person rather than being guessed, but
-  a claim worded in a way the rules do not recognise can be missed. Pairs of counterexamples live in the tests as a
-  regression set.
+  a claim worded in a way the rules do not recognise can be missed; see the measured numbers above. Pairs of
+  counterexamples live in the tests as a regression set.
 - **Integrity is not a signature.** ACTA detects a damaged or self-contradicting record, but a plain file cannot stop
   a forgery of the whole record.
 - **Tone and helpfulness** are out of scope. ACTA is about what the agent did and what it said about it.
