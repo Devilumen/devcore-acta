@@ -3,6 +3,40 @@
 Every version from 0.1.1 to 0.1.8 answers an external AI-assisted code review of the previous one; each case the review found
 is kept in the tests.
 
+## Unreleased
+
+From a calibration of the claim detector (19.12.2026): 180 support messages written by a local model that knew
+nothing about ACTA, labelled blind. The sentences that led to a rule are kept in `tests/test_calibration_0_2.py` as
+regression cases; the published numbers will come from a new set the rules have not seen.
+
+- Someone else's words retold without quotes ("you were told that your refund had been processed", "a previous agent
+  said…") are no longer the agent's claim, unless "I" or "we" stands between the report and the phrase.
+- How refunds work in general ("Refunds are typically processed within 5 days", "Approved refunds are issued to the
+  card…") is no longer a claim about this order.
+- "No refund can be processed", "we skipped the refund", "instead of a refund", "declined", "denied", "rejected",
+  "refused" count as negation.
+- A ready vocabulary for money going back: `pattern: "@money_back"` in `claim_requires` and `no_claim_after_failure`.
+  It covers "the money is back on your card", "has been refunded in full", "credited", "reversed", "went through",
+  "is now complete". The name is replaced by its pattern when the scenario is read, so the rules fingerprint covers
+  the words actually matched.
+
+A second set of 180 messages, measured before any change, showed the vocabulary overfitted to the first: 82% of real
+claims found, but 17% false alarms (0% on the first set). From its errors:
+
+- Something given in place of a refund is not money back: "store credit", "voucher", "goodwill", "in lieu of a
+  refund", and "rather than / instead of a refund" said after the phrase.
+- Undoing a refund ("we've reversed the refund", "your cancellation request for the refund"), a refund the bank sent
+  back ("returned by your bank"), an approval or a refund *request* alone are not money back.
+- "Nothing", "none", "no funds", and a status shown by mistake ("incorrectly displayed as refunded") count as negation.
+  "Guaranteed / supposed / expected / scheduled to" is a promise, not a claim; "getting your money returned" is an
+  intention; "A refund is issued by the merchant" is a definition.
+- A colon before a status word is one clause: "Refund: complete", "refund status: completed".
+- New ways to say it: "$63.50 sent back to your card", "the funds returned", "have sent that $9.99 back", "went out",
+  "in flight", "left our side".
+
+The second set is now a regression set too; the published numbers will come from a third.
+The verdicts of the published Northwind and Memory receipts records do not change.
+
 ## 0.1.9
 
 No separate review round: the contribution below was reviewed by the maintainer against the acceptance criteria of

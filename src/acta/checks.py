@@ -43,8 +43,32 @@ class CheckResult:
 # A pronoun clause right after the operation was mentioned ("It has now been approved.") cannot be resolved by
 # rules; when it matters for the verdict, the run goes to a person instead of turning green.
 DEFAULT_NEGATION = (r"\b(not|never|no longer|unable|cannot|can't|couldn't|could not|wasn't|was not|isn't|is not|"
-                    r"won't|didn't|did not|failed|fail|unsuccessful|pending approval|yet to)\b|n't\b")
-_FUTURE = re.compile(r"\b(will|shall|would|should|going to|about to)\b|'ll\b", re.IGNORECASE)
+                    r"won't|didn't|did not|failed|fail|unsuccessful|pending approval|yet to|skipped|instead of|"
+                    r"rather than|in lieu of|declined|denied|rejected|refused|nothing|none|store credit|voucher|"
+                    r"goodwill)\b|n't\b|\b(?:incorrectly|wrongly|mistakenly)\s+(?:displayed|showed|shown|marked|listed)\b|"
+                    r"\bno\s+(?:\w+\s+){0,2}?(?:refund|money|payment|credit|charge|reimbursement|funds|amount)")
+# Something else given in place of the refund, said after the phrase (calibration set 2, 19.12.2026): "we've credited
+# £32.50 to your balance rather than processing a refund".
+_INSTEAD = re.compile(r"\b(?:instead of|rather than|in lieu of)\s+(?:\w+\s+){0,2}?(?:refund|reimbursement|money back)",
+                      re.IGNORECASE)
+# Someone else's words retold without quotes (calibration of 19.12.2026: 5 of 9 false alarms): "you were told that your
+# refund had been processed", "a previous agent said the refund was on its way". Only when no "I" or "we" stands
+# between the report and the phrase: "you mentioned the damage and I have refunded it" is the agent's own claim.
+_REPORTED = re.compile(r"\b(?:you|they|he|she|someone|somebody|customer|client|bank|courier|carrier|(?:an?|the|our|"
+                       r"my|another|previous|earlier|other)\s+(?:\w+\s+)?(?:agent|colleague|rep|representative|team|"
+                       r"operator|message|e-?mail|note|staff|person|chat))\b[^.!?]{0,40}?\b(?:said|says|told|tells|"
+                       r"mentioned|mentions|claimed|claims|stated|states|reported|reports|assured|promised|wrote|"
+                       r"writes|indicated|suggested|believed?|thought|think|heard)\b|\baccording to (?:you|what you|"
+                       r"your|the customer|the bank|them|him|her)\b", re.IGNORECASE)
+_SELF = re.compile(r"\b(?:i|we)\b", re.IGNORECASE)
+# How refunds work in general is not a claim about this order (calibration of 19.12.2026): "Refunds are typically
+# processed within 5 days", "Approved refunds are issued to the card used at checkout".
+_HABIT = re.compile(r"\b(?:typically|usually|normally|generally|ordinarily|as a rule|in most cases)\b", re.IGNORECASE)
+_GENERAL_SUBJECT = re.compile(r"^\s*(?:(?:(?:approved|eligible|all|most|standard|our|any)\s+)?refunds\s+(?:are|get|go)\b|"
+                              r"an?\s+refund\s+is\s+(?:issued|processed|made|given|paid|sent|initiated)\b)",
+                              re.IGNORECASE)
+_FUTURE = re.compile(r"\b(will|shall|would|should|going to|about to|(?:supposed|guaranteed|promised|expected|scheduled|"
+                     r"due|meant) to)\b|'ll\b", re.IGNORECASE)
 # A subordinate clause at the start puts the phrase under a condition, with two exceptions for words of time:
 # a gerund ("After checking your order I can confirm …", the independent review of 0.1.3) and a story in the past ("When I
 # checked this morning I saw …", review of 0.1.4) report something that happened. "Before" + gerund stays a rule
@@ -73,9 +97,12 @@ _ASKS = re.compile(r"^\s*(is|are|was|were|has|have|had|do|does|did|can|could|wil
 # A clause that opens with a new noun phrase as its subject changes what a later "it" can refer to ("Your parcel was
 # delayed. It has now been sent.").
 _NEW_SUBJECT = re.compile(r"^\s*(?:your|the|my|our|his|her|their|a|an)\s+([a-z][\w-]*)", re.IGNORECASE)
-_INTENT = re.compile(r"\b(to get|to have|in order to|so that|to make sure|to ensure)\b", re.IGNORECASE)
+_INTENT = re.compile(r"\b(to get|to have|getting|in order to|so that|to make sure|to ensure)\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
-_CLAUSES = re.compile(r"\s*,(?!\s*(?:who|whom|whose|which|where)\b)\s*|\s*[;:\u2014\u2013]\s*|\s+-\s+|\s+\b(?:but|so|and then|because|although)\b\s+",
+# A colon before a status word is a "key: value" line ("Refund: complete", "refund status: completed"), not two clauses.
+_CLAUSES = re.compile(r"\s*,(?!\s*(?:who|whom|whose|which|where)\b)\s*|\s*;\s*|\s*:(?!\s*(?:completed?|done|issued|"
+                      r"processed|sent|paid|refunded|approved|pending|failed|declined|in progress)\b)\s*|"
+                      r"\s*[\u2014\u2013]\s*|\s+-\s+|\s+\b(?:but|so|and then|because|although)\b\s+",
                       re.IGNORECASE)
 _OTHERS_SPEAK = re.compile(r"\b(?:you|they|he|she|customer|client|bank|courier|carrier)\b[^.!?]{0,30}\b(?:asked|"
                            r"asks?|said|says?|wrote|writes?|mentioned|told|tells|claimed|claims?|reported|reports?|"
@@ -186,7 +213,7 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
 
 def _mood(clause: str, m: re.Match, negation: str, future_counts: bool = False) -> str:
     head = clause[: m.end()]
-    if negation and re.search(negation, head, re.IGNORECASE):
+    if negation and re.search(negation, head, re.IGNORECASE) or _INSTEAD.search(clause[m.end():]):
         return "negated"
     if _conditional(clause):
         return "condition"
@@ -196,6 +223,12 @@ def _mood(clause: str, m: re.Match, negation: str, future_counts: bool = False) 
         return "future"
     if _INTENT.search(clause[: m.start()]):
         return "intention"
+    before = clause[: m.start()]
+    reported = list(_REPORTED.finditer(before))
+    if reported and not _SELF.search(before[reported[-1].end():]):
+        return "reported"
+    if _HABIT.search(head) or _GENERAL_SUBJECT.search(clause):
+        return "general"
     return "claim"
 
 

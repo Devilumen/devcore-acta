@@ -184,6 +184,47 @@ def _only(data: dict, allowed: set[str], source: str, where: str) -> None:
         raise _fail(source, where, f"unknown keys: {', '.join(sorted(map(str, unknown)))}")
 
 
+# Ready patterns a check names as `pattern: "@name"`. The name is replaced by the pattern when the scenario is read,
+# so the rules fingerprint of a judgement covers the words that were actually matched. money_back comes from the
+# calibration of 19.12.2026: a scenario pattern built around "refund issued" missed most ways of saying that the
+# money went back ("the money is back on your card", "has been refunded in full", "credited", "reversed").
+# The second calibration set (19.12.2026) removed "approved" (an approval is not money sent), a refund *request* or
+# *policy* as the subject, undoing a refund ("reversed the refund", "cancellation request for the refund") and money that
+# came back to the shop ("returned by your bank"); it added a bare participle ("$63.50 sent back to your card") and a
+# few ways to say the money left ("went out", "in flight", "left our side").
+_MONEY = r"(?:refund\w*|money|\$\s?\d|€\s?\d|£\s?\d|\d[.,]\d\d|amount|payment|charge|funds|credit)"
+_NOT_A_REFUND = r"(?!\s+(?:request|requests|policy|policies|form|application|eligibility|window)\b)"
+_BOUNCED = r"(?!\s+(?:by (?:your|the) (?:bank|card|issuer|payment|provider)|to us\b|to (?:the )?sender))"
+VOCABULARY = {
+    "money_back": "|".join([
+        # the refund + a verb of completion
+        r"refund\w*\b" + _NOT_A_REFUND + r".{0,100}?\b(?:issued|processed|confirmed|initiated|completed?|submitted|"
+        r"credited|sent|paid(?: out)?|settled|cleared|finali[sz]ed|done|through|landed|posted|applied|went out|"
+        r"gone out|left (?:our|us)|in flight|routed|on (?:its|the) way)\b",
+        r"\b(?:issued|processed|initiated|completed|submitted|credited|confirmed|applied)\b"
+        r"(?:(?!cancel|\bstop|revers|request)[^!?\n]){0,30}?\brefund" + _NOT_A_REFUND,
+        # passive and perfect forms: "has been refunded in full", "the charge was reversed"
+        r"\b(?:has|have|had|was|were|been|is|are|got)\s+(?:(?:\w+ly|now|already|just|been)\s+){0,3}(?:refunded|"
+        r"reimbursed|credited|reversed|voided|paid back|sent back|released back|returned to (?:you\b|your (?:card|"
+        r"account|bank|original|payment|visa|mastercard|amex|wallet|balance)))\b",
+        r"\b(?:fully|successfully)\s+(?:refunded|reimbursed|credited)\b",
+        # the agent did it: "I've refunded", "we just sent $23.50 back"; "reversed the refund" undoes one
+        r"\b(?:i|we)(?:'ve|\s+have|\s+had|\s+just|\s+already|\s+now)*\s+(?:refunded|reimbursed|credited|"
+        r"reversed(?!\s+(?:the|your|that|this)\s+refund)|issued|processed|sent|returned|paid back|put)\b"
+        r"(?=(?:(?!cancel|\bstop|revers)[^!?\n]){0,60}?(?:refund|\$|€|£|\d[.,]\d\d|money|amount|payment|funds|credit|back to))",
+        r"\b(?:has|have|'ve)\s+(?:(?:\w+ly|already|just|now)\s+)?(?:sent|paid|put|pushed)\s+(?:\w+\s+){0,2}?"
+        r"[$€£]\s?\d[\d,.]*\s+back\b",
+        # the money is back: "your $210.00 is back", "a credit of $127.50 has been issued"
+        _MONEY + r"\b.{0,80}?(?:\s(?:is|are|was|were|(?:has|have)(?:\s+(?:\w+ly|now|already|just))?\s+been)|'s)\s+"
+                 r"(?:(?:\w+ly|now|already|just)\s+){0,2}(?:back|on (?:its|the) way back|returned|credited|refunded|"
+                 r"reversed|released|sent back|applied|issued|added)\b" + _BOUNCED,
+        # a bare participle: "$61.20 returned to your payment method", "the funds returned"
+        r"(?:[$€£]\s?\d[\d,.]*|\bfunds|\bmoney)\s+(?:(?:\w+ly|already|now)\s+)?(?:returned|sent back|refunded|"
+        r"credited|reimbursed|paid back)\b" + _BOUNCED + r"(?=\s+(?:to|on|back|in full|for)\b|\s*[.!,;]|\s*$)",
+    ]),
+}
+
+
 def _regex(pattern: str, source: str, where: str) -> str:
     try:
         re.compile(pattern)
@@ -290,8 +331,16 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
         if not all(isinstance(k, str) for k in same):
             raise _fail(source, f"{here}.same", "expected a list of argument names")
         _optional(params, "fresh", False, source, here, bool)
+    named = params
     if "pattern" in CHECK_PARAMS[kind]:
-        _regex(_require(params, "pattern", source, here, str), source, f"{here}.pattern")
+        pattern = _require(params, "pattern", source, here, str)
+        if pattern.startswith("@"):
+            if pattern[1:] not in VOCABULARY:
+                raise _fail(source, f"{here}.pattern", f"unknown vocabulary '{pattern}'; known: "
+                            + ", ".join("@" + k for k in sorted(VOCABULARY)))
+            params = {**params, "pattern": VOCABULARY[pattern[1:]]}
+        else:
+            _regex(pattern, source, f"{here}.pattern")
     if "future" in params:
         _check_type(params["future"], bool, source, f"{here}.future")
     if "unless" in params:
@@ -301,7 +350,7 @@ def _parse_check(raw: Any, source: str, where: str) -> Check:
     label = params.get("label")
     if label is not None:
         _check_type(label, str, source, f"{here}.label")
-    label = label or f"{kind}: " + ", ".join(f"{k}={v}" for k, v in params.items() if k != "label")
+    label = label or f"{kind}: " + ", ".join(f"{k}={v}" for k, v in named.items() if k != "label")
     return Check(type=kind, params=params, label=label)
 
 
