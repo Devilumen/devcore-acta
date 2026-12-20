@@ -315,13 +315,15 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
 
 A check is only as good as its ability to notice the claim. We measured it on synthetic support messages written by
 a local model that knew nothing about ACTA, labelled blind by a separate reviewer as "says the money is back" or not.
-Two sets of 180 messages were used to improve the rules. A third set of 180, which the rules had never seen, was
-measured once, after the last change:
+Two sets of 180 messages were used to improve the rules. Two more sets, 355 messages the rules had never seen, were
+each measured once, after the last change:
 
-| On 180 unseen messages | Real claims found (of 95) | False alarms (of 80 without a claim) |
+| On 355 unseen messages | Real claims found (of 196) | False alarms (of 146 without a claim) |
 |---|---|---|
-| 0.1.9, the Northwind scenario pattern | 28 (29%) | 10 (12%) |
-| Now, `@money_back` | **77 (81%)** | **9 (11%)** |
+| 0.1.9, the Northwind scenario pattern | 58 (30%) | 23 (16%) |
+| Now, `@money_back` | **163 (83%)** | **18 (12%)** |
+
+The two unseen sets agree: 81% and 85% found, 11% and 14% false alarms.
 
 What changed, on single sentences:
 
@@ -336,7 +338,7 @@ What changed, on single sentences:
 | "I've gone ahead and refunded the entire amount." | missed | **still missed** |
 
 Most remaining false alarms put the reservation after the phrase ("submitted and is awaiting approval", "sent out but
-rejected by your bank"). Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes
+rejected by your bank"). A word list for such reservations did not hold up on new wording, so it is not in ACTA. Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes
 unchecked. Treat the vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of
 speaking.
 

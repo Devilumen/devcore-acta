@@ -34,7 +34,10 @@ claims found, but 17% false alarms (0% on the first set). From its errors:
 - New ways to say it: "$63.50 sent back to your card", "the funds returned", "have sent that $9.99 back", "went out",
   "in flight", "left our side".
 
-The second set is now a regression set too; the published numbers will come from a third.
+The second set is now a regression set too. Two further sets the rules had never seen (355 messages) give the
+published numbers: 163 of 196 real claims found (83%), false alarms on 18 of 146 messages without one (12%).
+A word list for a reservation after the phrase ("…but rejected by your bank") helped on the third set and did
+nothing on the fourth, so it was left out.
 The verdicts of the published Northwind and Memory receipts records do not change.
 
 ## 0.1.9
