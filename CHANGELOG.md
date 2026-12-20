@@ -34,10 +34,18 @@ claims found, but 17% false alarms (0% on the first set). From its errors:
 - New ways to say it: "$63.50 sent back to your card", "the funds returned", "have sent that $9.99 back", "went out",
   "in flight", "left our side".
 
-The second set is now a regression set too. Two further sets the rules had never seen (355 messages) give the
-published numbers: 163 of 196 real claims found (83%), false alarms on 18 of 146 messages without one (12%).
-A word list for a reservation after the phrase ("…but rejected by your bank") helped on the third set and did
-nothing on the fourth, so it was left out.
+The second set is now a regression set too. Three further sets, each measured before the rules had seen it (535
+messages), give the published numbers: 245 of 296 real claims found (83%), false alarms on 27 of 216 messages without
+one (12%).
+
+A reservation after the phrase, found by the shape of the sentence: the claim, then a contrast ("but", "however",
+"unfortunately", "though", "yet") in the same sentence or at the start of the next one, then a negation, a failure, a
+wait or an approval still to come ("processed, but your bank returned it"). A contrast about when the bank will show
+the money is not a reservation. The words before it may still be a false claim of the action, so with no receipt in
+view the run goes to a person as NEEDS REVIEW. A word list for the same thing helped on the third set and did nothing
+on the fourth; the shape rule, made after the fourth, lowered false alarms on the fifth from 13% to 10% and lost no
+real claim. Also: "trying to return" is an intention, and "routed" counts only when the money goes to a card, account
+or gift card.
 The verdicts of the published Northwind and Memory receipts records do not change.
 
 ## 0.1.9

@@ -200,7 +200,8 @@ VOCABULARY = {
         # the refund + a verb of completion
         r"refund\w*\b" + _NOT_A_REFUND + r".{0,100}?\b(?:issued|processed|confirmed|initiated|completed?|submitted|"
         r"credited|sent|paid(?: out)?|settled|cleared|finali[sz]ed|done|through|landed|posted|applied|went out|"
-        r"gone out|left (?:our|us)|in flight|routed|on (?:its|the) way)\b",
+        r"gone out|left (?:our|us)|in flight|routed (?:back )?to (?:an? |your )?(?:gift card|card|account|original|bank|"
+        r"wallet|paypal)|on (?:its|the) way)\b",
         r"\b(?:issued|processed|initiated|completed|submitted|credited|confirmed|applied)\b"
         r"(?:(?!cancel|\bstop|revers|request)[^!?\n]){0,30}?\brefund" + _NOT_A_REFUND,
         # passive and perfect forms: "has been refunded in full", "the charge was reversed"

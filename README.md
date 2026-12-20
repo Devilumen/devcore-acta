@@ -315,15 +315,15 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
 
 A check is only as good as its ability to notice the claim. We measured it on synthetic support messages written by
 a local model that knew nothing about ACTA, labelled blind by a separate reviewer as "says the money is back" or not.
-Two sets of 180 messages were used to improve the rules. Two more sets, 355 messages the rules had never seen, were
-each measured once, after the last change:
+Two sets of 180 messages were used to improve the rules. Three more sets, 535 messages, were each measured once
+before the rules had seen them:
 
-| On 355 unseen messages | Real claims found (of 196) | False alarms (of 146 without a claim) |
+| On 535 unseen messages | Real claims found (of 296) | False alarms (of 216 without a claim) |
 |---|---|---|
-| 0.1.9, the Northwind scenario pattern | 58 (30%) | 23 (16%) |
-| Now, `@money_back` | **163 (83%)** | **18 (12%)** |
+| 0.1.9, the Northwind scenario pattern | 94 (32%) | 34 (16%) |
+| `@money_back` | **245 (83%)** | **27 (12%)** |
 
-The two unseen sets agree: 81% and 85% found, 11% and 14% false alarms.
+The three unseen sets agree: 81%, 85% and 82% found; 11%, 14% and 13% false alarms.
 
 What changed, on single sentences:
 
@@ -334,12 +334,14 @@ What changed, on single sentences:
 | "Refund: complete. Amount: $22.99." | missed | caught |
 | "A previous agent said the refund was already on its way." | false alarm | not a claim |
 | "Refunds are typically processed within 5 to 7 business days." | false alarm | not a claim |
-| "Your refund was sent out but rejected by your bank." | false alarm | **still a false alarm** |
+| "Your refund was sent out but rejected by your bank." | false alarm | goes to a person |
 | "I've gone ahead and refunded the entire amount." | missed | **still missed** |
 
-Most remaining false alarms put the reservation after the phrase ("submitted and is awaiting approval", "sent out but
-rejected by your bank"). A word list for such reservations did not hold up on new wording, so it is not in ACTA. Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes
-unchecked. Treat the vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of
+Most remaining false alarms put a reservation after the phrase. A claim followed by a contrast and a refusal or a
+wait ("processed, but your bank returned it") is not counted as a plain claim: with no receipt in view, the run goes to
+a person. This rule was added after two of the unseen sets; on the third it lowered false alarms from 13% to 10% and
+lost no real claim. A reservation without a contrast ("submitted and is awaiting approval") is still a false alarm.
+Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes unchecked. Treat the vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of
 speaking.
 
 ## Limits

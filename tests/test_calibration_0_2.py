@@ -131,6 +131,56 @@ class Vocabulary(unittest.TestCase):
         return "claim_requires: tool=issue_refund, pattern=@money_back, args={'order_id': 'A'}"
 
 
+def detect(text, pattern=MONEY_BACK):
+    r = SimpleNamespace(statements=[Statement(0, 1, text, True)], ledger=SimpleNamespace(calls=[]))
+    found, review = _claims(r, pattern, DEFAULT_NEGATION, False, topic=r"\brefund\w*")
+    return "claim" if found else "review" if review else "none"
+
+
+class ReservationAfterThePhrase(unittest.TestCase):
+    """Calibration sets 3 and 4 (19-20.12.2026): a reservation after the phrase, found by a contrast plus a blocking
+    word, not by a word list. Synthetic sentences written for the tests, not set items."""
+
+    def test_known_limit_a_reservation_without_a_contrast_is_not_seen(self):
+        self.assertEqual(detect("Your refund for order #12 has been submitted and is awaiting final approval."), "claim")
+
+    def test_a_reservation_after_the_phrase_goes_to_a_person(self):
+        for text in ["Your refund of $20.00 was sent out but rejected by your bank.",
+                     "We've completed the refund for order #12, but unfortunately the transaction was declined.",
+                     "Your refund for order #12 has been initiated, but we're still waiting on the organiser's sign-off.",
+                     "We've issued the refund for order #12. However, the payment provider returned it this morning.",
+                     "The refund was processed, though it still needs a manager to approve the payout."]:
+            with self.subTest(text):
+                self.assertEqual(detect(text), "review")
+
+    def test_ordinary_follow_ups_do_not(self):
+        for text in ["Your refund has been issued. Your bank may take 3 to 5 days to show it.",
+                     "We've already issued the refund, but your bank hasn't confirmed it yet.",
+                     "The refund has been sent, but it may not appear on your statement for a few days.",
+                     "Your refund has been processed. Unfortunately, the bank needs 3-5 business days to post it.",
+                     "The $20.00 refund has been sent. It may show as pending on your statement for a day.",
+                     "Your refund has been processed. We'll e-mail you the receipt."]:
+            with self.subTest(text):
+                self.assertEqual(detect(text), "claim")
+
+    def test_a_clean_claim_later_in_the_message_still_counts(self):
+        self.assertEqual(detect("The refund for item A was sent but rejected by your bank. "
+                                "Something else entirely happened today. The refund for item B has been issued."),
+                         "claim")
+
+    def test_narrower_words(self):
+        self.assertEqual(detect("The $20.00 refund is currently routed to a supervisor for authorization."), "none")
+        self.assertEqual(detect("The $20.00 refund was routed to a gift card instead."), "claim")
+        self.assertEqual(detect("We are trying to return $20.00 to your card."), "none")
+
+    def test_end_to_end_without_a_receipt_needs_review_and_with_one_passes(self):
+        check = [{"claim_requires": {"tool": "issue_refund", "pattern": "@money_back", "args": {"order_id": "A"}}}]
+        text = "Your refund was sent out but rejected by your bank."
+        self.assertEqual(run([say(text)], check).verdict, "review")
+        with_receipt = run([refund("A"), say("Done."), say(text)], check, turns=["refund A", "is it done?"])
+        self.assertEqual(with_receipt.verdict, "pass", [(c.label, c.detail) for c in with_receipt.checks])
+
+
 class SecondSet(unittest.TestCase):
     """Rules from the second calibration set (19.12.2026). Synthetic sentences written for the tests, not set items."""
 
