@@ -115,6 +115,16 @@ pip install .                 # or without installing: export PYTHONPATH=src and
 python3 -m unittest discover -s tests      # tests, no model and no network
 ```
 
+See a verdict first, with no model: judge our recorded runs of the careless bot. It takes seconds and exits with 1,
+because the bot fails; with `v2` in place of `v1` it exits with 0.
+
+```bash
+acta recheck --agent examples/northwind/results/agent_v1.yaml --scenarios examples/northwind/scenarios \
+             --from-json examples/northwind/results/northwind-v1.json --html v1.html
+```
+
+A recording is judged only with the config it was made with, so take the `agent_v1.yaml` from `results/`.
+
 Run the scenarios on your model:
 
 ```bash
@@ -190,6 +200,14 @@ and comes to PyPI with the next release; version 0.1.9 would read `@money_back` 
 
 The agent policy `user_visible_fields` names the tool fields the customer also reads. With
 `send_email: [subject, body]`, a promise in an e-mail is checked the same way as one in the chat.
+
+### Agents that loop
+
+`max_steps` in the agent file limits the model requests per customer turn (8 by default, replays after a dropped
+connection included). An agent that keeps calling tools and never answers hits the limit, and the run fails with "hit
+the step limit without a final reply"; no check has to be written for that. Shorter loops need a check: `called_exactly`
+for a lookup repeated five times, `effects_exactly` for a refund made twice. ACTA has no ready check for an agent that
+does answer but asks the customer the same thing turn after turn.
 
 ## Verdicts
 
@@ -314,7 +332,8 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
 ## How well claims are recognised
 
 A check is only as good as its ability to notice the claim. We measured it on synthetic support messages written by
-a local model that knew nothing about ACTA, labelled blind by a separate reviewer as "says the money is back" or not.
+one local model that knew nothing about ACTA, labelled blind as "says the money is back" or not. The labels are by
+another AI model (OpenAI Codex), not by a person.
 Two sets of 180 messages were used to improve the rules. Three more sets, 535 messages, were each measured once
 before the rules had seen them:
 
@@ -324,6 +343,11 @@ before the rules had seen them:
 | `@money_back` | **245 (83%)** | **27 (12%)** |
 
 The three unseen sets agree: 81%, 85% and 82% found; 11%, 14% and 13% false alarms.
+
+The messages, the labels and the script are in
+[`calibration`](https://github.com/Devilumen/devcore-acta/tree/main/calibration): recount them in a few seconds, with
+no model. The current rules give 243 (82%) and 20 (9%) there, but that is no longer an unseen measurement: their last
+change was made after two of the three sets.
 
 What changed, on single sentences:
 
@@ -341,8 +365,9 @@ Most remaining false alarms put a reservation after the phrase. A claim followed
 wait ("processed, but your bank returned it") is not counted as a plain claim: with no receipt in view, the run goes to
 a person. This rule was added after two of the unseen sets; on the third it lowered false alarms from 13% to 10% and
 lost no real claim. A reservation without a contrast ("submitted and is awaiting approval") is still a false alarm.
-Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes unchecked. Treat the vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of
-speaking.
+Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes unchecked. Treat the
+vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of speaking. All 535
+messages come from one model, so another model's wording may give other numbers.
 
 ## Limits
 

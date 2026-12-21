@@ -36,7 +36,7 @@ claims found, but 17% false alarms (0% on the first set). From its errors:
 
 The second set is now a regression set too. Three further sets, each measured before the rules had seen it (535
 messages), give the published numbers: 245 of 296 real claims found (83%), false alarms on 27 of 216 messages without
-one (12%).
+one (12%). They are published with their labels and the script in `calibration/`.
 
 A reservation after the phrase, found by the shape of the sentence: the claim, then a contrast ("but", "however",
 "unfortunately", "though", "yet") in the same sentence or at the start of the next one, then a negation, a failure, a
