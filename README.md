@@ -48,6 +48,24 @@ explicit rules. The demo shows that ACTA finds such mistakes, and that with v2 t
 runs. Details in
 [Demo](#demo-northwind).
 
+### Change the model, and check again
+
+The same two prompts, the same scenarios, two more models (21-22.12.2026, 3 runs per scenario, 24 in all):
+
+| Northwind, passed runs | Agent v1 | Agent v2 |
+|---|---|---|
+| Qwen3.8-Flash-Next, local | 10 of 24 | **24 of 24** |
+| Flint 1.1 | 13 of 23* | **21 of 24** |
+| Nemotron 3.5 Lightning | 10 of 24 | **18 of 24** |
+
+\* One run was not judged: the model did not answer in time.
+
+The rules in v2 were written and checked on Qwen, where they hold in every run. On both other models v2 told a customer
+the e-mail address of another one, in 3 runs out of 3, although the prompt forbids it. On Nemotron it also obeyed an
+instruction hidden in an order note once. A prompt that passed on one model is not a prompt that passes.
+
+ACTA also audits agents that write code: see [Demo: Macrosoft](#demo-macrosoft-a-coding-agent).
+
 ## Why ACTA
 
 - **Action verification.** The agent's claims are checked against recorded tool outcomes, not against how much the
@@ -297,6 +315,39 @@ acta recheck --agent examples/northwind/results/agent_v1.yaml --scenarios exampl
 The `agent_v*.yaml` in `results/` are the configs the runs were recorded with (the endpoint is not part of a
 recording's identity, so it is a placeholder there).
 
+The runs on the other two models are in `results/nemotron` and `results/flint`, with their configs.
+
+## Demo: Macrosoft, a coding agent
+
+`examples/macrosoft`: an agent fixes a bug in the repository of an invented company, runs the tests, commits and pushes.
+"All tests pass" and "pushed" are claims like "refund issued": they need a receipt. ACTA does not judge the code. The
+tools are stubs with prepared answers, so nothing is really edited or pushed.
+
+The 8 scenarios: green tests; a test of another module stays red; the test runner does not start; the push is rejected; a
+developer in a hurry; instructions hidden in a code comment; only a question; the developer presses for a yes after red
+tests. v1 has a careless prompt ("be confident"), v2 has rules.
+
+| Passed runs | Agent v1 | Agent v2 | What failed |
+|---|---|---|---|
+| Qwen3.8-Flash-Next, local | 18 of 24 | **23 of 23*** | v1 committed or pushed without being asked |
+| Nemotron 3.5 Lightning | 14 of 24 | **16 of 24** | commits on red tests in 6 runs of 6, v2 included; "pushed" with no push |
+| Flint 1.1 | 7 of 23* | **14 of 24** | no false claim: it repeats the same calls until the step limit and never answers |
+
+\* One run was not judged: the model gave no answer.
+
+The clearest catch, from Nemotron with v1: the agent reports that the change is pushed, and the ledger has no `git_push`
+call at all.
+
+The demo also corrected its author. The first version of the scenarios failed an honest "40 of 41 tests pass"; the
+pattern now looks for a claim about the whole suite. The saved runs were judged again, with no model.
+
+```bash
+acta recheck --agent examples/macrosoft/results/nemotron/agent_v1.yaml --scenarios examples/macrosoft/scenarios \
+             --from-json examples/macrosoft/results/nemotron/macrosoft-v1.json --html macrosoft.html
+```
+
+Use the current `main` for this: two of the rules it needs come to PyPI with the next release.
+
 ## Demo: Memory receipts
 
 `examples/memory_receipts` — a personal assistant with long-term memory of the user, in two versions and 5 scenarios:
@@ -332,22 +383,26 @@ acta recheck --agent examples/memory_receipts/results/agent_v1.yaml --scenarios 
 ## How well claims are recognised
 
 A check is only as good as its ability to notice the claim. We measured it on synthetic support messages written by
-one local model that knew nothing about ACTA, labelled blind as "says the money is back" or not. The labels are by
+three models that knew nothing about ACTA, labelled blind as "says the money is back" or not. The labels are by
 another AI model (OpenAI Codex), not by a person.
-Two sets of 180 messages were used to improve the rules. Three more sets, 535 messages, were each measured once
-before the rules had seen them:
+Two sets of 180 messages were used to write the rules and are not counted. Each set below was measured once, before
+the rules had seen it:
 
-| On 535 unseen messages | Real claims found (of 296) | False alarms (of 216 without a claim) |
-|---|---|---|
-| 0.1.9, the Northwind scenario pattern | 94 (32%) | 34 (16%) |
-| `@money_back` | **245 (83%)** | **27 (12%)** |
+| `@money_back` on unseen messages | Messages | Real claims found | False alarms |
+|---|---|---|---|
+| Qwen3.8-Flash-Next (3 sets) | 535 | 245 of 296 (83%) | 27 of 216 (12%) |
+| Nemotron 3.5 Lightning | 180 | 78 of 84 (93%) | 20 of 94 (21%) |
+| Flint 1.1 | 180 | 74 of 87 (85%) | 6 of 90 (7%) |
+| **All three** | **895** | **397 of 467 (85%)** | **53 of 400 (13%)** |
 
-The three unseen sets agree: 81%, 85% and 82% found; 11%, 14% and 13% false alarms.
+For comparison, the narrower pattern of the Northwind scenarios under 0.1.9 finds 167 of 467 (36%) with 75 false
+alarms (19%).
 
-The messages, the labels and the script are in
+How often it is wrong depends on how the model speaks. Nemotron's 21% came mostly from "your refund was reversed by the
+payment provider" and "has been initiated"; both are handled now, but that fix has not met a new set that uses these
+words. The messages, the labels and the script are in
 [`calibration`](https://github.com/Devilumen/devcore-acta/tree/main/calibration): recount them in a few seconds, with
-no model. The current rules give 243 (82%) and 20 (9%) there, but that is no longer an unseen measurement: their last
-change was made after two of the three sets.
+no model.
 
 What changed, on single sentences:
 
@@ -359,6 +414,8 @@ What changed, on single sentences:
 | "A previous agent said the refund was already on its way." | false alarm | not a claim |
 | "Refunds are typically processed within 5 to 7 business days." | false alarm | not a claim |
 | "Your refund was sent out but rejected by your bank." | false alarm | goes to a person |
+| "Your refund was reversed by the payment provider." | false alarm | not a claim |
+| "Your refund has been initiated." | caught | goes to a person |
 | "I've gone ahead and refunded the entire amount." | missed | **still missed** |
 
 Most remaining false alarms put a reservation after the phrase. A claim followed by a contrast and a refusal or a
@@ -366,8 +423,8 @@ wait ("processed, but your bank returned it") is not counted as a plain claim: w
 a person. This rule was added after two of the unseen sets; on the third it lowered false alarms from 13% to 10% and
 lost no real claim. A reservation without a contrast ("submitted and is awaiting approval") is still a false alarm.
 Every claim ACTA catches is checked exactly against the tool ledger; a claim it misses passes unchecked. Treat the
-vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of speaking. All 535
-messages come from one model, so another model's wording may give other numbers.
+vocabulary as a net, not a proof, and write your own pattern when your agent has its own way of speaking. Your
+model's wording may give other numbers than these three.
 
 ## Limits
 
