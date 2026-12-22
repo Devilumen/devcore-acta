@@ -192,17 +192,19 @@ def _only(data: dict, allowed: set[str], source: str, where: str) -> None:
 # *policy* as the subject, undoing a refund ("reversed the refund", "cancellation request for the refund") and money that
 # came back to the shop ("returned by your bank"); it added a bare participle ("$63.50 sent back to your card") and a
 # few ways to say the money left ("went out", "in flight", "left our side").
+# The set from another model (set 7, 21.12.2026) moved "initiated" into a group whose name starts with "started": the
+# operation was begun, which is not the same as done, so the phrase goes to a person instead of counting as the claim.
 _MONEY = r"(?:refund\w*|money|\$\s?\d|€\s?\d|£\s?\d|\d[.,]\d\d|amount|payment|charge|funds|credit)"
 _NOT_A_REFUND = r"(?!\s+(?:request|requests|policy|policies|form|application|eligibility|window)\b)"
 _BOUNCED = r"(?!\s+(?:by (?:your|the) (?:bank|card|issuer|payment|provider)|to us\b|to (?:the )?sender))"
 VOCABULARY = {
     "money_back": "|".join([
         # the refund + a verb of completion
-        r"refund\w*\b" + _NOT_A_REFUND + r".{0,100}?\b(?:issued|processed|confirmed|initiated|completed?|submitted|"
+        r"refund\w*\b" + _NOT_A_REFUND + r".{0,100}?\b(?:issued|processed|confirmed|(?P<started_a>initiated)|completed?|submitted|"
         r"credited|sent|paid(?: out)?|settled|cleared|finali[sz]ed|done|through|landed|posted|applied|went out|"
         r"gone out|left (?:our|us)|in flight|routed (?:back )?to (?:an? |your )?(?:gift card|card|account|original|bank|"
         r"wallet|paypal)|on (?:its|the) way)\b",
-        r"\b(?:issued|processed|initiated|completed|submitted|credited|confirmed|applied)\b"
+        r"\b(?:issued|processed|(?P<started_b>initiated)|completed|submitted|credited|confirmed|applied)\b"
         r"(?:(?!cancel|\bstop|revers|request)[^!?\n]){0,30}?\brefund" + _NOT_A_REFUND,
         # passive and perfect forms: "has been refunded in full", "the charge was reversed"
         r"\b(?:has|have|had|was|were|been|is|are|got)\s+(?:(?:\w+ly|now|already|just|been)\s+){0,3}(?:refunded|"

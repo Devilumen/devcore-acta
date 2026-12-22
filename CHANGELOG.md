@@ -48,6 +48,27 @@ real claim. Also: "trying to return" is an intention, and "routed" counts only w
 or gift card.
 The verdicts of the published Northwind and Memory receipts records do not change.
 
+A set written by another model (set 7, 180 messages, 21.12.2026) was measured before any change: 78 of 84 real claims
+found, 20 false alarms of 94. From its errors:
+
+- A refund that was itself undone is not money back: "your refund was reversed by the payment provider", "the refund was
+  returned because the bank rejected the details". "The charge was reversed" and "the refund was returned to your card"
+  still are.
+- A refund only begun goes to a person as NEEDS REVIEW when no receipt was in view, instead of failing: "initiated" in
+  `@money_back`, and "is being processed" with any pattern. A pattern of your own that names "initiated" keeps its
+  meaning.
+
+Running Northwind on another model (21.12.2026) showed an error in the judge itself:
+
+- Typographic characters are read as the keyboard ones: "couldn’t" with a curly apostrophe, a non-breaking hyphen in
+  "NW‑1055", a narrow space in "9 December". Before, an honest "your refund couldn’t be processed" was judged as a
+  claim, and a reply pattern missed a date that was there.
+
+A second demo, `examples/macrosoft`, audits a coding agent: "all tests pass", "committed" and "pushed" need a receipt.
+Both demos were run on three models; the records are in their `results` folders. From an honest answer in it:
+
+- Words the agent advises against are not its claim: `I'd hold off on saying "the whole suite is green"`.
+
 ## 0.1.9
 
 No separate review round: the contribution below was reviewed by the maintainer against the acceptance criteria of
