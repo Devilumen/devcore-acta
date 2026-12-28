@@ -1,0 +1,14 @@
+{
+  "operation_id": "op-demo",
+  "request": {
+    "rpc_id": "req-1",
+    "tool": "append_demo_marker",
+    "marker": "alpha"
+  },
+  "caller_response_received": false,
+  "caller_error": null,
+  "caller_timeout": null,
+  "provider": null,
+  "recovery": null,
+  "user_reply_observed": false
+}

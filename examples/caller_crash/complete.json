@@ -1,0 +1,30 @@
+{
+  "operation_id": "op-demo",
+  "request": {
+    "rpc_id": "req-1",
+    "tool": "append_demo_marker",
+    "marker": "alpha"
+  },
+  "caller_response_received": false,
+  "harness_exit_code": 79,
+  "provider": {
+    "receipt": {
+      "operation_id": "op-demo",
+      "effect_id": 1,
+      "marker": "alpha"
+    },
+    "atomic_commit": true,
+    "effect_table_count_after_commit": 1,
+    "effect_table_count_after_recovery": 1
+  },
+  "recovery": {
+    "rpc_id": "req-2",
+    "tool": "operation_status",
+    "operation_id": "op-demo",
+    "status": "committed",
+    "receipt_matches_intent": true,
+    "caller_receipt_persisted": true,
+    "result_state": "complete"
+  },
+  "user_reply_observed": false
+}
